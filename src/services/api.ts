@@ -1,3 +1,4 @@
+import { auth } from '../lib/firebase';
 import {
   AdminAuthStatus,
   AdminOverview,
@@ -39,13 +40,27 @@ export function getAdminToken(): string | null {
   return inMemoryAdminToken;
 }
 
+async function resolveBearerToken(): Promise<string | null> {
+  if (auth.currentUser) {
+    try {
+      const freshToken = await auth.currentUser.getIdToken();
+      inMemoryAuthToken = freshToken;
+      return freshToken;
+    } catch {
+      return inMemoryAuthToken;
+    }
+  }
+  return inMemoryAuthToken;
+}
+
 async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string> | undefined),
   };
-  if (inMemoryAuthToken) {
-    headers['Authorization'] = `Bearer ${inMemoryAuthToken}`;
+  const bearer = await resolveBearerToken();
+  if (bearer) {
+    headers['Authorization'] = `Bearer ${bearer}`;
   }
   if (inMemoryAdminToken) {
     headers['X-Admin-Token'] = inMemoryAdminToken;
@@ -119,35 +134,12 @@ export const api = {
   // Auth & Profile
   getMe: () => apiFetch<{ user: UserProfile }>('/api/auth/me'),
 
-  register: (payload: {
-    email: string;
-    password: string;
-    firstName: string;
-    lastName: string;
-  }) =>
-    apiFetch<{ user: UserProfile; token: string }>('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-
-  login: (payload: { email: string; password: string }) =>
-    apiFetch<{ user: UserProfile; token: string }>('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-
   logout: () => apiFetch<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
 
   updateProfile: (payload: Partial<UserProfile>) =>
     apiFetch<{ profile: UserProfile }>('/api/profile', {
       method: 'PATCH',
       body: JSON.stringify(payload),
-    }),
-
-  updatePassword: (oldPassword: string, newPassword: string) =>
-    apiFetch<{ ok: boolean }>('/api/profile/password', {
-      method: 'POST',
-      body: JSON.stringify({ oldPassword, newPassword }),
     }),
 
   // Watchlist

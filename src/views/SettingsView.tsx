@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, BellRing, Check, Eye, EyeOff, Lock, LogOut, Moon, Sun, UserCheck, Volume2 } from 'lucide-react';
+import { Bell, BellRing, Check, Lock, LogOut, Moon, ShieldCheck, Sun, UserCheck, Volume2 } from 'lucide-react';
 import { CoinGeckoAttribution } from '../components/CoinBadge';
 import { AnimatedThreeDots, MotionSection } from '../components/MotionPrimitives';
 import { CurrencyCode, UserProfile } from '../types/crypto';
@@ -14,7 +14,6 @@ interface SettingsViewProps {
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
   onSaveProfile: (updates: Partial<UserProfile>) => Promise<void>;
-  onChangePassword: (oldPwd: string, newPwd: string) => Promise<void>;
   onOpenAuthModal: () => void;
   onSignOut: () => void;
 }
@@ -24,7 +23,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   theme,
   onToggleTheme,
   onSaveProfile,
-  onChangePassword,
   onOpenAuthModal,
   onSignOut,
 }) => {
@@ -42,12 +40,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
-
-  const [oldPassword, setOldPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [repeatPassword, setRepeatPassword] = useState('');
-  const [showPwd, setShowPwd] = useState(false);
-  const [pwdStatus, setPwdStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [desktopPermission, setDesktopPermission] = useState(() =>
     getBrowserNotificationPermission()
   );
@@ -88,27 +80,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setTimeout(() => setSavedMsg(''), 3000);
     } finally {
       setSaving(false);
-    }
-  }
-
-  async function handlePasswordSubmit(e: React.FormEvent): Promise<void> {
-    e.preventDefault();
-    setPwdStatus(null);
-    if (newPassword !== repeatPassword) {
-      setPwdStatus({ type: 'err', text: 'New passwords do not match.' });
-      return;
-    }
-    try {
-      await onChangePassword(oldPassword, newPassword);
-      setOldPassword('');
-      setNewPassword('');
-      setRepeatPassword('');
-      setPwdStatus({ type: 'ok', text: 'Password updated successfully.' });
-    } catch (err) {
-      setPwdStatus({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Unable to update password.',
-      });
     }
   }
 
@@ -438,83 +409,47 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </section>
 
-          {/* Change Password */}
+          {/* Account Security */}
           <section className="rounded-xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800/90 p-5">
             <div className="flex items-center gap-2 mb-4">
               <Lock className="w-4 h-4 text-slate-400" />
               <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-white">
-                Account Password
+                Account Security
               </h2>
             </div>
 
             {!profile.isAuthenticated ? (
               <div className="text-xs text-slate-500 space-y-3">
                 <p>
-                  Sign in or create an account to protect your portfolio, alerts, and connected Solana wallets with a personal password.
+                  Sign in with Google to sync your portfolio, price alerts, watchlist, and connected Solana wallets.
                 </p>
                 <button
                   type="button"
                   onClick={onOpenAuthModal}
                   className="w-full py-2 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-slate-800 text-white hover:bg-slate-700"
                 >
-                  Open Sign In / Sign Up
+                  Sign In with Google
                 </button>
               </div>
             ) : (
-              <form onSubmit={handlePasswordSubmit} className="space-y-3">
-                <div className="relative">
-                  <input
-                    type={showPwd ? 'text' : 'password'}
-                    required
-                    placeholder="Current password"
-                    value={oldPassword}
-                    onChange={(e) => setOldPassword(e.target.value)}
-                    className="w-full px-3 py-2 text-xs rounded-lg bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white pr-9"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPwd((v) => !v)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400"
-                  >
-                    {showPwd ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  </button>
+              <div className="space-y-3 text-xs">
+                <div className="flex items-start gap-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 p-3 text-emerald-600 dark:text-emerald-400">
+                  <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-semibold">Google Authentication Active</div>
+                    <div className="text-[11px] opacity-90 mt-0.5 break-all">
+                      {profile.email}
+                    </div>
+                  </div>
                 </div>
-                <input
-                  type={showPwd ? 'text' : 'password'}
-                  required
-                  minLength={6}
-                  placeholder="New password (min 6 chars)"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white"
-                />
-                <input
-                  type={showPwd ? 'text' : 'password'}
-                  required
-                  minLength={6}
-                  placeholder="Repeat new password"
-                  value={repeatPassword}
-                  onChange={(e) => setRepeatPassword(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white"
-                />
-
-                {pwdStatus && (
-                  <p
-                    className={`text-xs ${
-                      pwdStatus.type === 'ok' ? 'text-emerald-500' : 'text-rose-500'
-                    }`}
-                  >
-                    {pwdStatus.text}
-                  </p>
-                )}
-
                 <button
-                  type="submit"
-                  className="w-full py-2 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-500 text-white"
+                  type="button"
+                  onClick={onSignOut}
+                  className="w-full py-2 text-xs font-semibold rounded-lg border border-rose-500/30 text-rose-500 hover:bg-rose-500/10 transition-colors"
                 >
-                  Update Password
+                  Sign Out of Workspace
                 </button>
-              </form>
+              </div>
             )}
           </section>
         </MotionSection>

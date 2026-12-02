@@ -36,9 +36,11 @@ import {
   ClickFeedbackOverlay,
   ThreeDotActionMenu,
 } from './components/MotionPrimitives';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { QuickAlertModal } from './components/QuickAlertModal';
 import { SolanaConnectModal } from './components/SolanaConnectModal';
 import { useCryptoSocket } from './hooks/useCryptoSocket';
+import { auth } from './lib/firebase';
 import { api, setAdminToken, setAuthToken } from './services/api';
 import {
   AlertCondition,
@@ -359,8 +361,44 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [searchQuery, searchFocused]);
 
+  // Listen to Firebase Auth state and keep ID token in memory
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      if (fbUser) {
+        try {
+          const token = await fbUser.getIdToken();
+          setAuthToken(token);
+          setAuthKey(fbUser.uid);
+        } catch {
+          setAuthToken(null);
+          setAuthKey('guest');
+        }
+      } else {
+        setAuthToken(null);
+        setAuthKey('guest');
+      }
+    });
+    return () => unsubscribe();
+  }, []);
+
   // Load user workspace state only when authenticated; clear workspace data when disconnected
   const loadWorkspace = useCallback(async () => {
+    if (authKey === 'guest') {
+      setProfile((prev) => ({
+        ...prev,
+        id: 'demo-workspace',
+        email: 'guest@cryptopulse.app',
+        isAuthenticated: false,
+      }));
+      setWatchlist([]);
+      setAlerts([]);
+      setNotifications([]);
+      setPortfolioAssets([]);
+      setPortfolioActivity([]);
+      setWallets([]);
+      return;
+    }
+
     try {
       const meRes = await api.getMe();
       setProfile(meRes.user);
@@ -390,11 +428,11 @@ export default function App() {
     } catch (err) {
       console.error('Workspace load failed:', err);
     }
-  }, []);
+  }, [authKey]);
 
   useEffect(() => {
-    loadWorkspace();
-  }, [loadWorkspace, authKey]);
+    void loadWorkspace();
+  }, [loadWorkspace]);
 
   // Enforce showcase-only view whenever disconnected
   useEffect(() => {
@@ -650,6 +688,7 @@ export default function App() {
 
   async function handleSignOut(): Promise<void> {
     try {
+      await signOut(auth);
       await api.logout();
     } catch {
       // Proceed with local sign-out even if server request fails
@@ -1695,9 +1734,6 @@ export default function App() {
                         theme={theme}
                         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
                         onSaveProfile={handleSaveProfile}
-                        onChangePassword={async (oldPwd, newPwd) => {
-                          await api.updatePassword(oldPwd, newPwd);
-                        }}
                         onOpenAuthModal={() => setAuthModalOpen(true)}
                         onSignOut={() => {
                           void handleSignOut();
