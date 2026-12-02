@@ -1,0 +1,341 @@
+{
+  "users": {
+    "demo-workspace": {
+      "id": "demo-workspace",
+      "email": "guest@cryptopulse.app",
+      "passwordHash": "",
+      "passwordSalt": "",
+      "profile": {
+        "id": "demo-workspace",
+        "email": "guest@cryptopulse.app",
+        "firstName": "Tahintsoa",
+        "lastName": "Raharinirina",
+        "phone": "+261 34 00 000 00",
+        "defaultCurrency": "usd",
+        "defaultLanguage": "English",
+        "xHandle": "@cryptopulse_sol",
+        "githubUrl": "https://github.com/cryptopulse-sol",
+        "superteamUrl": "https://earn.superteam.fun",
+        "bio": "Web3 developer & Solana ecosystem analyst tracking real-time markets with CoinGecko API.",
+        "avatarUrl": "/src/assets/images/avatar_crypto_analyst_1796157230361.jpg",
+        "notificationsEnabled": true,
+        "soundEnabled": false,
+        "createdAt": "2026-12-02T09:02:29.875Z"
+      }
+    },
+    "user-305044d4-e256-4a02-ba68-e19f3a9e1a27": {
+      "id": "user-305044d4-e256-4a02-ba68-e19f3a9e1a27",
+      "email": "raharinirinajuvance2611@gmail.com",
+      "passwordHash": "c3cb7104a50ddc7bb643f60df27f1e5de6317f2890dd8b4d80ace26d8da5dd635efbe08f57bf5b3d7fedf044c8a08e5582b5d3c7f6be93a0f6c9c230de046931",
+      "passwordSalt": "e90fc69740a397218ab90f7780036ed3",
+      "profile": {
+        "id": "user-305044d4-e256-4a02-ba68-e19f3a9e1a27",
+        "email": "raharinirinajuvance2611@gmail.com",
+        "firstName": "aza",
+        "lastName": "aza",
+        "phone": "",
+        "defaultCurrency": "usd",
+        "defaultLanguage": "English",
+        "xHandle": "",
+        "githubUrl": "",
+        "superteamUrl": "",
+        "bio": "",
+        "avatarUrl": "/src/assets/images/avatar_crypto_analyst_1796157230361.jpg",
+        "notificationsEnabled": true,
+        "soundEnabled": false,
+        "createdAt": "2026-12-02T09:09:26.799Z"
+      }
+    }
+  },
+  "emailIndex": {
+    "raharinirinajuvance2611@gmail.com": "user-305044d4-e256-4a02-ba68-e19f3a9e1a27"
+  },
+  "workspaces": {
+    "demo-workspace": {
+      "watchlist": [
+        "bitcoin",
+        "ethereum",
+        "solana",
+        "jupiter-exchange-solana",
+        "chainlink"
+      ],
+      "alerts": [
+        {
+          "id": "alert-btc-100k",
+          "coinId": "bitcoin",
+          "symbol": "BTC",
+          "name": "Bitcoin",
+          "targetPrice": 110000,
+          "condition": "ABOVE",
+          "frequency": "ONE_TIME",
+          "isActive": true,
+          "triggeredCount": 0,
+          "createdAt": "2026-12-02T09:02:29.875Z"
+        },
+        {
+          "id": "alert-sol-180",
+          "coinId": "solana",
+          "symbol": "SOL",
+          "name": "Solana",
+          "targetPrice": 120,
+          "condition": "BELOW",
+          "frequency": "ONE_TIME",
+          "isActive": false,
+          "triggeredCount": 1,
+          "createdAt": "2026-12-02T09:02:29.875Z",
+          "lastTriggeredAt": "2026-12-02T09:09:01.253Z"
+        }
+      ],
+      "notifications": [
+        {
+          "id": "notif-1513bb82-3c1a-4584-a73d-f9e5308dedda",
+          "alertId": "alert-sol-180",
+          "coinId": "solana",
+          "symbol": "SOL",
+          "message": "SOL dropped below $120 (now $72.73)",
+          "priceAtTrigger": 72.73,
+          "targetPrice": 120,
+          "condition": "BELOW",
+          "isRead": false,
+          "createdAt": "2026-12-02T09:09:01.263Z"
+        }
+      ],
+      "portfolioAssets": [
+        {
+          "id": "asset-btc",
+          "coinId": "bitcoin",
+          "symbol": "BTC",
+          "name": "Bitcoin",
+          "quantity": 0.28,
+          "averageBuyPrice": 68400,
+          "addedAt": "2026-12-02T09:02:29.875Z"
+        },
+        {
+          "id": "asset-eth",
+          "coinId": "ethereum",
+          "symbol": "ETH",
+          "name": "Ethereum",
+          "quantity": 3.4,
+          "averageBuyPrice": 2650,
+          "addedAt": "2026-12-02T09:02:29.875Z"
+        },
+        {
+          "id": "asset-sol",
+          "coinId": "solana",
+          "symbol": "SOL",
+          "name": "Solana",
+          "quantity": 42.5,
+          "averageBuyPrice": 148,
+          "addedAt": "2026-12-02T09:02:29.875Z"
+        },
+        {
+          "id": "asset-usdc",
+          "coinId": "usd-coin",
+          "symbol": "USDC",
+          "name": "USD Coin",
+          "quantity": 3250,
+          "averageBuyPrice": 1,
+          "addedAt": "2026-12-02T09:02:29.875Z"
+        }
+      ],
+      "portfolioActivity": [
+        {
+          "id": "act-1",
+          "type": "RECEIVE",
+          "coinId": "solana",
+          "symbol": "SOL",
+          "amount": 15,
+          "priceUsd": 185.4,
+          "timestamp": "2026-11-30T09:02:29.875Z"
+        },
+        {
+          "id": "act-2",
+          "type": "BUY",
+          "coinId": "bitcoin",
+          "symbol": "BTC",
+          "amount": 0.08,
+          "priceUsd": 89200,
+          "timestamp": "2026-11-26T09:02:29.876Z"
+        },
+        {
+          "id": "act-3",
+          "type": "BUY",
+          "coinId": "ethereum",
+          "symbol": "ETH",
+          "amount": 1.2,
+          "priceUsd": 2980,
+          "timestamp": "2026-11-21T09:02:29.876Z"
+        }
+      ],
+      "wallets": [
+        {
+          "id": "wallet-sol-jito",
+          "label": "Jito Mainnet Reserve",
+          "address": "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn",
+          "provider": "WatchOnly",
+          "network": "mainnet-beta",
+          "connectedAt": "2026-12-02T09:02:29.875Z"
+        }
+      ]
+    },
+    "user-305044d4-e256-4a02-ba68-e19f3a9e1a27": {
+      "watchlist": [
+        "bitcoin",
+        "ethereum",
+        "solana",
+        "jupiter-exchange-solana",
+        "chainlink",
+        "tron",
+        "tether"
+      ],
+      "alerts": [
+        {
+          "id": "alert-deafe439-2bd8-4cbb-81d9-ed8d27e0fee0",
+          "coinId": "bitcoin",
+          "symbol": "BTC",
+          "name": "Bitcoin",
+          "targetPrice": 12,
+          "condition": "ABOVE",
+          "frequency": "ONE_TIME",
+          "isActive": false,
+          "triggeredCount": 1,
+          "createdAt": "2026-12-02T09:11:11.282Z",
+          "lastTriggeredAt": "2026-12-02T09:11:16.073Z"
+        },
+        {
+          "id": "alert-btc-100k",
+          "coinId": "bitcoin",
+          "symbol": "BTC",
+          "name": "Bitcoin",
+          "targetPrice": 110000,
+          "condition": "ABOVE",
+          "frequency": "ONE_TIME",
+          "isActive": true,
+          "triggeredCount": 0,
+          "createdAt": "2026-12-02T09:09:26.799Z"
+        },
+        {
+          "id": "alert-sol-180",
+          "coinId": "solana",
+          "symbol": "SOL",
+          "name": "Solana",
+          "targetPrice": 120,
+          "condition": "BELOW",
+          "frequency": "ONE_TIME",
+          "isActive": false,
+          "triggeredCount": 1,
+          "createdAt": "2026-12-02T09:09:26.799Z",
+          "lastTriggeredAt": "2026-12-02T09:09:31.114Z"
+        }
+      ],
+      "notifications": [
+        {
+          "id": "notif-524a4a32-a484-48b3-80c8-313a152022be",
+          "alertId": "alert-deafe439-2bd8-4cbb-81d9-ed8d27e0fee0",
+          "coinId": "bitcoin",
+          "symbol": "BTC",
+          "message": "BTC rose above $12 (now $59,847)",
+          "priceAtTrigger": 59847,
+          "targetPrice": 12,
+          "condition": "ABOVE",
+          "isRead": false,
+          "createdAt": "2026-12-02T09:11:16.073Z"
+        },
+        {
+          "id": "notif-8ca948a0-0edf-4b23-9bb7-3d05c8dd46d8",
+          "alertId": "alert-sol-180",
+          "coinId": "solana",
+          "symbol": "SOL",
+          "message": "SOL dropped below $120 (now $72.73)",
+          "priceAtTrigger": 72.73,
+          "targetPrice": 120,
+          "condition": "BELOW",
+          "isRead": false,
+          "createdAt": "2026-12-02T09:09:31.114Z"
+        }
+      ],
+      "portfolioAssets": [
+        {
+          "id": "asset-btc",
+          "coinId": "bitcoin",
+          "symbol": "BTC",
+          "name": "Bitcoin",
+          "quantity": 0.28,
+          "averageBuyPrice": 68400,
+          "addedAt": "2026-12-02T09:09:26.799Z"
+        },
+        {
+          "id": "asset-eth",
+          "coinId": "ethereum",
+          "symbol": "ETH",
+          "name": "Ethereum",
+          "quantity": 3.4,
+          "averageBuyPrice": 2650,
+          "addedAt": "2026-12-02T09:09:26.799Z"
+        },
+        {
+          "id": "asset-sol",
+          "coinId": "solana",
+          "symbol": "SOL",
+          "name": "Solana",
+          "quantity": 42.5,
+          "averageBuyPrice": 148,
+          "addedAt": "2026-12-02T09:09:26.799Z"
+        },
+        {
+          "id": "asset-usdc",
+          "coinId": "usd-coin",
+          "symbol": "USDC",
+          "name": "USD Coin",
+          "quantity": 3250,
+          "averageBuyPrice": 1,
+          "addedAt": "2026-12-02T09:09:26.799Z"
+        }
+      ],
+      "portfolioActivity": [
+        {
+          "id": "act-1",
+          "type": "RECEIVE",
+          "coinId": "solana",
+          "symbol": "SOL",
+          "amount": 15,
+          "priceUsd": 185.4,
+          "timestamp": "2026-11-30T09:09:26.799Z"
+        },
+        {
+          "id": "act-2",
+          "type": "BUY",
+          "coinId": "bitcoin",
+          "symbol": "BTC",
+          "amount": 0.08,
+          "priceUsd": 89200,
+          "timestamp": "2026-11-26T09:09:26.799Z"
+        },
+        {
+          "id": "act-3",
+          "type": "BUY",
+          "coinId": "ethereum",
+          "symbol": "ETH",
+          "amount": 1.2,
+          "priceUsd": 2980,
+          "timestamp": "2026-11-21T09:09:26.799Z"
+        }
+      ],
+      "wallets": [
+        {
+          "id": "wallet-sol-jito",
+          "label": "Jito Mainnet Reserve",
+          "address": "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn",
+          "provider": "WatchOnly",
+          "network": "mainnet-beta",
+          "connectedAt": "2026-12-02T09:09:26.799Z"
+        }
+      ]
+    }
+  },
+  "adminCredential": {
+    "passwordHash": "12b15d55f11002d1c4d4d51ea1de693599472c6a70b851954604153ac06d28edf1f4c70ebe6221070ea82ff14e0e8ce0225d4156e4fcf1672e41c04a45112079",
+    "passwordSalt": "9f9bb3732d0ac29705bd9f0f7d21d2a8",
+    "claimedAt": "2026-12-02T09:11:34.351Z"
+  }
+}

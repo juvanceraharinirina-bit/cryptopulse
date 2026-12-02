@@ -1,0 +1,6 @@
+{
+  "name": "CryptoPulse",
+  "description": "Real-time cryptocurrency analytics platform powered by CoinGecko API and Solana wallet portfolio tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

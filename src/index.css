@@ -1,0 +1,115 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: "DM Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  button:not(:disabled),
+  a[href] {
+    cursor: pointer;
+  }
+
+  button:not(:disabled) {
+    transition-property: transform, color, background-color, border-color, box-shadow, opacity;
+    transition-duration: 150ms;
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  button:not(:disabled):active {
+    transform: scale(0.975);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    button:not(:disabled):active {
+      transform: none;
+    }
+  }
+}
+
+/* Pro button elevation and tactile feedback */
+.btn-primary {
+  @apply inline-flex items-center justify-center gap-2 font-display font-semibold text-white bg-gradient-to-b from-blue-500 to-blue-600 hover:from-blue-400 hover:to-blue-600 border border-blue-400/30 shadow-[0_1px_2px_rgba(0,0,0,0.25),inset_0_1px_0_rgba(255,255,255,0.2)] active:scale-[0.98] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/70 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0B0E14] disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap shrink-0;
+}
+
+.btn-secondary {
+  @apply inline-flex items-center justify-center gap-2 font-medium border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#151B27] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1C2333] hover:border-slate-300 dark:hover:border-slate-600 active:scale-[0.98] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 whitespace-nowrap shrink-0;
+}
+
+.btn-emerald {
+  @apply inline-flex items-center justify-center gap-2 font-display font-semibold text-white bg-gradient-to-b from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-600 border border-emerald-400/30 shadow-[0_1px_2px_rgba(0,0,0,0.25),inset_0_1px_0_rgba(255,255,255,0.2)] active:scale-[0.98] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap shrink-0;
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
+
+@keyframes flash-up {
+  0% { background-color: rgba(16, 185, 129, 0.24); }
+  100% { background-color: transparent; }
+}
+
+@keyframes flash-down {
+  0% { background-color: rgba(244, 63, 94, 0.24); }
+  100% { background-color: transparent; }
+}
+
+@keyframes text-flash-up {
+  0% { color: rgb(16, 185, 129); }
+  70% { color: rgb(52, 211, 153); }
+  100% { color: inherit; }
+}
+
+@keyframes text-flash-down {
+  0% { color: rgb(244, 63, 94); }
+  70% { color: rgb(251, 113, 133); }
+  100% { color: inherit; }
+}
+
+.price-flash-up {
+  animation: flash-up 1.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.price-flash-down {
+  animation: flash-down 1.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.price-text-up {
+  animation: text-flash-up 1.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.price-text-down {
+  animation: text-flash-down 1.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
