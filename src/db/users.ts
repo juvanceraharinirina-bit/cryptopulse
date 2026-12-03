@@ -9,6 +9,7 @@ import {
   triggeredNotifications,
   users,
   watchlistItems,
+  watchlists,
 } from './schema.ts';
 import { CurrencyCode, UserProfile } from '../types/crypto.ts';
 
@@ -66,9 +67,17 @@ async function seedStarterWorkspace(uid: string): Promise<void> {
     'chainlink',
   ];
 
+  const insertedWatchlist = await db
+    .insert(watchlists)
+    .values({ userUid: uid, name: 'Main Watchlist' })
+    .onConflictDoNothing()
+    .returning({ id: watchlists.id });
+
+  const watchlistId = insertedWatchlist[0]?.id ?? null;
+
   await db
     .insert(watchlistItems)
-    .values(starterWatchlist.map((coinId) => ({ userUid: uid, coinId })))
+    .values(starterWatchlist.map((coinId) => ({ userUid: uid, watchlistId, coinId })))
     .onConflictDoNothing();
 
   await db

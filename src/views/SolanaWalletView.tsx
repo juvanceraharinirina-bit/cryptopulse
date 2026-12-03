@@ -67,6 +67,8 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
   const [copied, setCopied] = useState(false);
   const [editingLabel, setEditingLabel] = useState(false);
   const [labelDraft, setLabelDraft] = useState('');
+  const [quickAddress, setQuickAddress] = useState('');
+  const [quickInspectAddress, setQuickInspectAddress] = useState<string | null>(null);
 
   useEffect(() => {
     if (wallets.length === 0) {
@@ -79,10 +81,21 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
     }
   }, [wallets, activeWalletId]);
 
-  const activeWallet = useMemo(
-    () => wallets.find((w) => w.id === activeWalletId) || null,
-    [wallets, activeWalletId]
-  );
+  const activeWallet = useMemo(() => {
+    const saved = wallets.find((w) => w.id === activeWalletId) || null;
+    if (saved) return saved;
+    if (quickInspectAddress) {
+      return {
+        id: 'visitor-inspect',
+        label: 'Session Wallet',
+        address: quickInspectAddress,
+        provider: 'WatchOnly' as const,
+        network: 'mainnet-beta' as const,
+        connectedAt: new Date().toISOString(),
+      };
+    }
+    return null;
+  }, [wallets, activeWalletId, quickInspectAddress]);
 
   async function loadOnChainPortfolio(address: string, silent: boolean = false): Promise<void> {
     if (!silent) {
@@ -272,21 +285,46 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
       </div>
 
       {!activeWallet ? (
-        <div className="rounded-xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800 p-12 text-center">
+        <div className="rounded-xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800 p-8 sm:p-12 text-center">
           <Wallet className="w-10 h-10 text-emerald-500 mx-auto mb-3" />
           <h2 className="text-lg font-display font-semibold text-slate-900 dark:text-white">
-            Connect Your Solana Wallet
+            Connect or Inspect Any Solana Wallet
           </h2>
           <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto mt-1">
-            Inspect live SOL and SPL token balances directly from Solana Mainnet-Beta RPC, valued in real time with CoinGecko prices.
+            Inspect live SOL balance, SPL tokens, and mainnet transactions directly from Solana Mainnet-Beta RPC.
           </p>
-          <button
-            type="button"
-            onClick={onOpenConnectModal}
-            className="btn-primary mt-5 px-5 py-2.5 text-sm rounded-xl"
+          <div className="mt-5 flex flex-col sm:flex-row items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={onOpenConnectModal}
+              className="btn-primary px-5 py-2.5 text-sm rounded-xl"
+            >
+              Connect Phantom / Solflare
+            </button>
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (quickAddress.trim()) {
+                setQuickInspectAddress(quickAddress.trim());
+              }
+            }}
+            className="mt-6 max-w-md mx-auto flex items-center gap-2"
           >
-            Connect Phantom / Solflare
-          </button>
+            <input
+              type="text"
+              value={quickAddress}
+              onChange={(e) => setQuickAddress(e.target.value)}
+              placeholder="Paste Base58 Solana public address..."
+              className="flex-1 px-3.5 py-2 text-xs font-mono rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-500"
+            />
+            <button
+              type="submit"
+              className="btn-secondary px-3.5 py-2 text-xs rounded-xl whitespace-nowrap"
+            >
+              Inspect Live
+            </button>
+          </form>
         </div>
       ) : (
         <>
@@ -345,17 +383,30 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
                   Refresh On-Chain
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLabelDraft(activeWallet.label);
-                    setEditingLabel((v) => !v);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  <Edit3 className="w-3.5 h-3.5" />
-                  Rename
-                </button>
+                {activeWallet.id !== 'visitor-inspect' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLabelDraft(activeWallet.label);
+                        setEditingLabel((v) => !v);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      Rename
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onRemoveWallet(activeWallet.id)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-rose-500/30 text-rose-500 hover:bg-rose-500/10"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Remove
+                    </button>
+                  </>
+                )}
 
                 <button
                   type="button"
@@ -366,14 +417,19 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
                   {showSmallValues ? 'Hide Dust (<$1)' : 'Show Small Values'}
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => onRemoveWallet(activeWallet.id)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-rose-500/30 text-rose-500 hover:bg-rose-500/10"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  Remove
-                </button>
+                {activeWallet.id === 'visitor-inspect' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickInspectAddress(null);
+                      setPortfolio(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-rose-500/30 text-rose-500 hover:bg-rose-500/10"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Clear
+                  </button>
+                )}
               </div>
             </div>
 

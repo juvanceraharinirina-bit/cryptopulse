@@ -3,12 +3,14 @@ import { and, asc, desc, eq } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   adminCredentials,
+  cryptos,
   portfolioActivities,
   portfolioAssets,
   priceAlerts,
   solanaWallets,
   triggeredNotifications,
   watchlistItems,
+  watchlists,
 } from './schema.ts';
 import {
   AlertCondition,
@@ -100,6 +102,65 @@ function mapWallet(row: typeof solanaWallets.$inferSelect): SolanaWalletRecord {
 // ---------------------------------------------------------------------------
 // Watchlist
 // ---------------------------------------------------------------------------
+export async function ensureDefaultWatchlist(uid: string): Promise<number> {
+  const existing = await db
+    .select({ id: watchlists.id })
+    .from(watchlists)
+    .where(eq(watchlists.userUid, uid))
+    .orderBy(asc(watchlists.id))
+    .limit(1);
+  if (existing[0]) return existing[0].id;
+
+  const inserted = await db
+    .insert(watchlists)
+    .values({ userUid: uid, name: 'Main Watchlist' })
+    .onConflictDoNothing()
+    .returning({ id: watchlists.id });
+  if (inserted[0]) return inserted[0].id;
+
+  const retry = await db
+    .select({ id: watchlists.id })
+    .from(watchlists)
+    .where(eq(watchlists.userUid, uid))
+    .limit(1);
+  return retry[0].id;
+}
+
+async function resolveCryptoId(
+  coinId: string,
+  meta?: { name?: string; symbol?: string }
+): Promise<number | null> {
+  try {
+    const cgId = coinId.trim().toLowerCase();
+    const existing = await db
+      .select({ id: cryptos.id })
+      .from(cryptos)
+      .where(eq(cryptos.coingeckoId, cgId))
+      .limit(1);
+    if (existing[0]) return existing[0].id;
+
+    const inserted = await db
+      .insert(cryptos)
+      .values({
+        coingeckoId: cgId,
+        name: meta?.name || cgId,
+        symbol: (meta?.symbol || cgId).toUpperCase(),
+      })
+      .onConflictDoNothing()
+      .returning({ id: cryptos.id });
+    if (inserted[0]) return inserted[0].id;
+
+    const retry = await db
+      .select({ id: cryptos.id })
+      .from(cryptos)
+      .where(eq(cryptos.coingeckoId, cgId))
+      .limit(1);
+    return retry[0]?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function getUserWatchlist(uid: string): Promise<string[]> {
   try {
     const rows = await db
@@ -117,9 +178,13 @@ export async function getUserWatchlist(uid: string): Promise<string[]> {
 export async function addUserWatchlistCoin(uid: string, coinId: string): Promise<string[]> {
   try {
     const id = coinId.trim().toLowerCase();
+    const [watchlistId, cryptoId] = await Promise.all([
+      ensureDefaultWatchlist(uid),
+      resolveCryptoId(id),
+    ]);
     await db
       .insert(watchlistItems)
-      .values({ userUid: uid, coinId: id })
+      .values({ userUid: uid, watchlistId, cryptoId, coinId: id })
       .onConflictDoNothing();
     return await getUserWatchlist(uid);
   } catch (error) {
@@ -203,11 +268,16 @@ export async function createUserAlert(
 ): Promise<PriceAlert> {
   try {
     const id = `alert-${crypto.randomUUID()}`;
+    const cryptoId = await resolveCryptoId(params.coinId, {
+      name: params.name,
+      symbol: params.symbol,
+    });
     const inserted = await db
       .insert(priceAlerts)
       .values({
         id,
         userUid: uid,
+        cryptoId,
         coinId: params.coinId.toLowerCase(),
         symbol: params.symbol.toUpperCase(),
         name: params.name,

@@ -2,11 +2,13 @@ export type AppTab =
   | 'dashboard'
   | 'markets'
   | 'analytics'
+  | 'trending'
+  | 'insights'
   | 'portfolio'
   | 'watchlist'
   | 'solana'
-  | 'settings'
-  | 'admin';
+  | 'reports'
+  | 'settings';
 
 export type CurrencyCode = 'usd' | 'eur' | 'btc';
 
@@ -78,6 +80,7 @@ export interface CoinHistoryPoint {
   dateLabel: string;
   price: number;
   volume: number;
+  marketCap?: number;
   open?: number;
   high?: number;
   low?: number;
@@ -308,8 +311,222 @@ export interface AdminOverview {
     totalUsers: number;
     totalAlerts: number;
     totalWallets: number;
+    totalReports: number;
     hasSolanaRpcOverride: boolean;
   };
+  services: ServiceHealthStatus[];
+  apiLogs: ApiLogRecord[];
+  recentReports: AiMarketReport[];
   users: AdminUserSummary[];
 }
 
+export interface MarketCategory {
+  id: string;
+  name: string;
+  marketCap: number;
+  marketCapChange24h: number;
+  volume24h: number;
+  topCoins: string[];
+  updatedAt: string;
+}
+
+export interface SolanaPool {
+  address: string;
+  name: string;
+  dex: string;
+  baseTokenSymbol: string;
+  baseTokenName: string;
+  baseTokenMint: string;
+  quoteTokenSymbol: string;
+  priceUsd: number;
+  priceChange5mPct: number;
+  priceChange1hPct: number;
+  priceChange6hPct: number;
+  priceChange24hPct: number;
+  volume24hUsd: number;
+  liquidityUsd: number;
+  fdvUsd: number | null;
+  txns24h: {
+    buys: number;
+    sells: number;
+  };
+  poolCreatedAt: string | null;
+}
+
+export interface PoolOhlcvPoint {
+  timestamp: number;
+  dateLabel: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface AiReportTrendItem {
+  heading: string;
+  detail: string;
+  bias: 'Bullish' | 'Bearish' | 'Neutral' | string;
+}
+
+export interface AiReportStructuredContent {
+  executiveAnalysis: string;
+  solanaAnalysis: string;
+  keyTrends: AiReportTrendItem[];
+  riskFactors: string[];
+  outlook: string;
+}
+
+export interface AiMarketReport {
+  id: string;
+  userUid: string | null;
+  title: string;
+  period: '24h' | '7d' | '30d';
+  focus: 'global' | 'solana' | 'trending' | 'watchlist';
+  reportDate?: string | null;
+  marketRegime: string;
+  summary: string;
+  content: string;
+  metricsJson: string;
+  createdAt: string;
+}
+
+export interface ApiLogRecord {
+  id: number;
+  service: string;
+  endpoint: string;
+  status: 'ok' | 'cached' | 'error';
+  statusCode: number | null;
+  latencyMs: number;
+  errorMessage: string | null;
+  createdAt: string;
+}
+
+export interface ServiceHealthStatus {
+  name: string;
+  status: 'operational' | 'degraded' | 'unconfigured';
+  latencyMs: number | null;
+  detail: string;
+}
+
+export interface TokenSurvivalItem {
+  poolAddress: string;
+  name: string;
+  dex: string;
+  baseTokenSymbol: string;
+  baseTokenMint: string;
+  priceUsd: number;
+  initialLiquidityUsd: number;
+  latestLiquidityUsd: number;
+  liquidityRetentionPct: number | null;
+  latestVolume24hUsd: number;
+  buys24h: number;
+  sells24h: number;
+  fdvUsd: number | null;
+  ageDays: number;
+  cohort: 'new_launch' | 'day_7_cohort' | 'day_30_plus';
+  survivalStatus: 'healthy_liquidity' | 'thin_liquidity' | 'illiquid';
+  poolCreatedAt: string;
+  firstSeenAt: string;
+  lastCheckedAt: string;
+}
+
+export interface TokenSurvivalSummary {
+  totalTracked: number;
+  newLaunchCount: number;
+  day7CohortTotal: number;
+  day7Survivors: number;
+  day7SurvivalRatePct: number;
+  day30CohortTotal: number;
+  day30Survivors: number;
+  day30SurvivalRatePct: number;
+  liquidityThresholdUsd: number;
+  volumeThresholdUsd: number;
+  tokens: TokenSurvivalItem[];
+  source: string;
+  updatedAt: string;
+}
+
+export interface SolanaNarrativeItem {
+  id: string;
+  name: string;
+  description: string;
+  tokenCount: number;
+  marketCapUsd: number;
+  volume24hUsd: number;
+  sharePct: number;
+  weeklyReturnPct: number;
+  dailyReturnPct: number;
+  weeklyShareDeltaBps: number;
+  turnoverPct: number;
+  rotationSignal: 'Gaining Share' | 'Losing Share' | 'Stable';
+  topTokens: Array<{
+    id: string;
+    symbol: string;
+    name: string;
+    image: string;
+    priceUsd: number;
+    change7dPct: number;
+    marketCap: number;
+  }>;
+}
+
+export interface SolanaNarrativesResponse {
+  totalSolanaEcosystemCapUsd: number;
+  totalSolanaVolume24hUsd: number;
+  leaderNarrative: string;
+  laggardNarrative: string;
+  narratives: SolanaNarrativeItem[];
+  source: string;
+  updatedAt: string;
+}
+
+export interface SolanaVitalityCheck {
+  id: string;
+  label: string;
+  status: 'pass' | 'warn' | 'fail';
+  metric: string;
+  detail: string;
+}
+
+export interface SolanaTokenVitalityReport {
+  mint: string;
+  symbol: string;
+  name: string;
+  primaryPoolAddress: string;
+  primaryDex: string;
+  priceUsd: number;
+  priceChange1hPct: number;
+  priceChange24hPct: number;
+  vitalityStatus: 'Alive & Active' | 'Thinning / Watch' | 'Dormant / Illiquid';
+  lifecycleStage: 'Newborn (<24h)' | 'Discovery (1–7d)' | 'Survival Window (7–30d)' | 'Established (30d+)';
+  ageDays: number;
+  poolCreatedAt: string | null;
+  totalLiquidityUsd: number;
+  initialLiquidityUsd: number | null;
+  liquidityRetentionPct: number | null;
+  totalVolume24hUsd: number;
+  turnoverRatio: number;
+  fdvUsd: number | null;
+  liquidityToFdvPct: number | null;
+  poolCount: number;
+  buys24h: number;
+  sells24h: number;
+  buyPressurePct: number | null;
+  onChain: {
+    verifiedMint: boolean;
+    decimals: number | null;
+    totalSupply: number | null;
+    mintAuthorityActive: boolean | null;
+    freezeAuthorityActive: boolean | null;
+    top10ConcentrationPct: number | null;
+    top1HolderPct: number | null;
+    lastTxAt: string | null;
+    minutesSinceLastTx: number | null;
+    recentTxSampleCount: number;
+    rpcSource: string;
+  };
+  pools: SolanaPool[];
+  checks: SolanaVitalityCheck[];
+  checkedAt: string;
+}

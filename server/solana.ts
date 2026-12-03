@@ -1,4 +1,5 @@
 import { Connection, LAMPORTS_PER_SOL, PublicKey } from '@solana/web3.js';
+import { recordApiLog } from '../src/db/reports.ts';
 import {
   SolanaTokenHolding,
   SolanaTxRecord,
@@ -190,6 +191,7 @@ async function querySolanaChain(pubkey: PublicKey) {
   let lastError: unknown;
 
   for (const rpcUrl of rpcs) {
+    const startedAt = Date.now();
     try {
       const wsEndpoint =
         rpcUrl === process.env.SOLANA_RPC_URL?.trim()
@@ -208,6 +210,13 @@ async function querySolanaChain(pubkey: PublicKey) {
           .catch(() => ({ value: [] })),
         connection.getSignaturesForAddress(pubkey, { limit: 8 }).catch(() => []),
       ]);
+      void recordApiLog({
+        service: 'solana-rpc',
+        endpoint: formatRpcSource(rpcUrl),
+        status: 'ok',
+        statusCode: 200,
+        latencyMs: Date.now() - startedAt,
+      });
       return {
         rpcUrl,
         lamports,
@@ -218,6 +227,14 @@ async function querySolanaChain(pubkey: PublicKey) {
       };
     } catch (err) {
       lastError = err;
+      void recordApiLog({
+        service: 'solana-rpc',
+        endpoint: formatRpcSource(rpcUrl),
+        status: 'error',
+        statusCode: 502,
+        latencyMs: Date.now() - startedAt,
+        errorMessage: err instanceof Error ? err.message : 'Solana RPC failed',
+      });
     }
   }
 
@@ -398,3 +415,133 @@ export async function fetchSolanaWalletPortfolio(address: string): Promise<Solan
   };
 }
 
+export interface SolanaMintOnChainDiagnostics {
+  verifiedMint: boolean;
+  decimals: number | null;
+  totalSupply: number | null;
+  mintAuthorityActive: boolean | null;
+  freezeAuthorityActive: boolean | null;
+  top10ConcentrationPct: number | null;
+  top1HolderPct: number | null;
+  lastTxAt: string | null;
+  minutesSinceLastTx: number | null;
+  recentTxSampleCount: number;
+  rpcSource: string;
+}
+
+export async function inspectSolanaTokenOnChain(
+  mintAddress: string
+): Promise<SolanaMintOnChainDiagnostics> {
+  const trimmed = mintAddress.trim();
+  let pubkey: PublicKey;
+  try {
+    pubkey = new PublicKey(trimmed);
+  } catch {
+    return {
+      verifiedMint: false,
+      decimals: null,
+      totalSupply: null,
+      mintAuthorityActive: null,
+      freezeAuthorityActive: null,
+      top10ConcentrationPct: null,
+      top1HolderPct: null,
+      lastTxAt: null,
+      minutesSinceLastTx: null,
+      recentTxSampleCount: 0,
+      rpcSource: 'Invalid Mint Address',
+    };
+  }
+
+  const rpcs = getSolanaRpcCandidates();
+  for (const rpcUrl of rpcs) {
+    const startedAt = Date.now();
+    try {
+      const connection = new Connection(rpcUrl, 'confirmed');
+      const [parsedAcct, largestRes, sigs] = await Promise.all([
+        connection.getParsedAccountInfo(pubkey),
+        connection.getTokenLargestAccounts(pubkey).catch(() => null),
+        connection.getSignaturesForAddress(pubkey, { limit: 10 }).catch(() => []),
+      ]);
+
+      const parsedData = (
+        parsedAcct.value?.data as {
+          parsed?: {
+            type?: string;
+            info?: {
+              decimals?: number;
+              supply?: string;
+              mintAuthority?: string | null;
+              freezeAuthority?: string | null;
+            };
+          };
+        } | null
+      )?.parsed;
+
+      const isMint = parsedData?.type === 'mint';
+      const info = parsedData?.info;
+      const decimals = typeof info?.decimals === 'number' ? info.decimals : null;
+      const rawSupply = info?.supply ? Number(info.supply) : null;
+      const totalSupply =
+        rawSupply !== null && decimals !== null
+          ? rawSupply / Math.pow(10, decimals)
+          : null;
+
+      let top10ConcentrationPct: number | null = null;
+      let top1HolderPct: number | null = null;
+      if (largestRes?.value && totalSupply && totalSupply > 0) {
+        const amounts = largestRes.value
+          .map((a) => Number(a.uiAmount ?? 0))
+          .filter((n) => Number.isFinite(n) && n > 0);
+        if (amounts.length > 0) {
+          const top10Sum = amounts.slice(0, 10).reduce((s, v) => s + v, 0);
+          top10ConcentrationPct = Number(Math.min(100, (top10Sum / totalSupply) * 100).toFixed(2));
+          top1HolderPct = Number(Math.min(100, (amounts[0] / totalSupply) * 100).toFixed(2));
+        }
+      }
+
+      const latestBlockTime = sigs[0]?.blockTime ? Number(sigs[0].blockTime) * 1000 : null;
+      const lastTxAt = latestBlockTime ? new Date(latestBlockTime).toISOString() : null;
+      const minutesSinceLastTx = latestBlockTime
+        ? Math.max(0, Math.round((Date.now() - latestBlockTime) / 60_000))
+        : null;
+
+      void recordApiLog({
+        service: 'solana-rpc',
+        endpoint: `mint-inspect:${formatRpcSource(rpcUrl)}`,
+        status: 'ok',
+        statusCode: 200,
+        latencyMs: Date.now() - startedAt,
+      });
+
+      return {
+        verifiedMint: isMint,
+        decimals,
+        totalSupply,
+        mintAuthorityActive: info ? Boolean(info.mintAuthority) : null,
+        freezeAuthorityActive: info ? Boolean(info.freezeAuthority) : null,
+        top10ConcentrationPct,
+        top1HolderPct,
+        lastTxAt,
+        minutesSinceLastTx,
+        recentTxSampleCount: sigs.length,
+        rpcSource: formatRpcSource(rpcUrl),
+      };
+    } catch {
+      // Try next RPC candidate
+    }
+  }
+
+  return {
+    verifiedMint: false,
+    decimals: null,
+    totalSupply: null,
+    mintAuthorityActive: null,
+    freezeAuthorityActive: null,
+    top10ConcentrationPct: null,
+    top1HolderPct: null,
+    lastTxAt: null,
+    minutesSinceLastTx: null,
+    recentTxSampleCount: 0,
+    rpcSource: 'Solana RPC Unavailable',
+  };
+}

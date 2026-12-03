@@ -5,26 +5,52 @@ import path from 'path';
 import crypto from 'crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { z } from 'zod';
+import { sql } from 'drizzle-orm';
 import {
   clearCoinGeckoCache,
   getCoinDetail,
   getCoinGeckoCacheStats,
   getCoinHistory,
   getGlobalMarketData,
+  getMarketCategories,
   getMarketCoins,
   getSimplePrices,
+  getSolanaNarratives,
+  getSolanaPoolOhlcv,
+  getSolanaPools,
+  getSolanaSurvivalPools,
+  getSolanaTokenMeta,
+  getSolanaTokenPoolsForDiagnostics,
   getTrendingCoins,
+  resolveKnownSolanaMint,
   searchCoinGecko,
 } from './server/coingecko.ts';
+import { explainSolanaTokenVitality, generateMarketIntelligenceReport } from './server/ai.ts';
 import {
   fetchLiveSolanaSlot,
   fetchSolanaWalletPortfolio,
+  inspectSolanaTokenOnChain,
   isValidSolanaAddress,
 } from './server/solana.ts';
+import { db } from './src/db/index.ts';
+import {
+  countMarketReports,
+  deleteMarketReport,
+  getDailyMarketReport,
+  getMarketReportsForUser,
+  getRecentApiLogs,
+  getRecentDailyReports,
+  getRecentReportsAdmin,
+  getStoredLaunchBaseline,
+  recordMarketSnapshots,
+  saveMarketReport,
+  upsertAndSummarizeSolanaSurvival,
+} from './src/db/reports.ts';
 import {
   countAdminAlertsAndWallets,
   deleteUserByUid,
   getAdminUsersSummaryPg,
+  getOrCreateUser,
   getUserProfileByUid,
   updateUserProfileByUid,
 } from './src/db/users.ts';
@@ -61,9 +87,13 @@ import {
   verifyFirebaseBearerToken,
 } from './src/middleware/auth.ts';
 import {
+  AiMarketReport,
   CurrencyCode,
   LivePriceTick,
   PriceAlert,
+  ServiceHealthStatus,
+  SolanaTokenVitalityReport,
+  SolanaVitalityCheck,
   TriggeredNotification,
   WsServerEvent,
 } from './src/types/crypto.ts';
@@ -157,6 +187,8 @@ async function startServer(): Promise<void> {
     });
   });
 
+  let lastSnapshotSavedAt = 0;
+
   app.get('/api/coins/markets', async (req, res) => {
     try {
       const vs = (['usd', 'eur', 'btc'].includes(String(req.query.vs_currency))
@@ -167,6 +199,30 @@ async function startServer(): Promise<void> {
       const category = typeof req.query.category === 'string' ? req.query.category : undefined;
       const ids = typeof req.query.ids === 'string' ? req.query.ids : undefined;
       const data = await getMarketCoins({ vsCurrency: vs, perPage, page, category, ids });
+
+      if (
+        vs === 'usd' &&
+        page === 1 &&
+        !category &&
+        !ids &&
+        data.coins.length > 0 &&
+        Date.now() - lastSnapshotSavedAt > 600_000
+      ) {
+        lastSnapshotSavedAt = Date.now();
+        void recordMarketSnapshots(
+          data.coins.slice(0, 15).map((c) => ({
+            coinId: c.id,
+            name: c.name,
+            symbol: c.symbol,
+            image: c.image,
+            marketCapRank: c.market_cap_rank,
+            priceUsd: c.current_price,
+            volume24h: c.total_volume,
+            marketCap: c.market_cap,
+          }))
+        );
+      }
+
       res.json(data);
     } catch (err) {
       res.status(502).json({ error: 'Failed to fetch market coins', details: String(err) });
@@ -188,6 +244,15 @@ async function startServer(): Promise<void> {
       res.json(data);
     } catch (err) {
       res.status(502).json({ error: 'Failed to fetch global market stats', details: String(err) });
+    }
+  });
+
+  app.get('/api/market/categories', async (_req, res) => {
+    try {
+      const data = await getMarketCategories();
+      res.json(data);
+    } catch (err) {
+      res.status(502).json({ error: 'Failed to fetch market categories', details: String(err) });
     }
   });
 
@@ -266,8 +331,421 @@ async function startServer(): Promise<void> {
   });
 
   // ---------------------------------------------------------------------------
-  // Solana On-Chain RPC Proxy
+  // Solana On-Chain RPC & DEX Pools Proxy
   // ---------------------------------------------------------------------------
+  app.get('/api/solana/pools', async (req, res) => {
+    try {
+      const mode = req.query.mode === 'top' ? 'top' : 'trending';
+      const query = typeof req.query.query === 'string' ? req.query.query : undefined;
+      const data = await getSolanaPools({ mode, query });
+      res.json(data);
+    } catch (err) {
+      res.status(502).json({ error: 'Failed to fetch Solana DEX pools', details: String(err) });
+    }
+  });
+
+  app.get('/api/solana/pools/:address/ohlcv', async (req, res) => {
+    try {
+      const tfRaw = String(req.query.timeframe || 'hour');
+      const timeframe = (['minute', 'hour', 'day'].includes(tfRaw) ? tfRaw : 'hour') as
+        | 'minute'
+        | 'hour'
+        | 'day';
+      const data = await getSolanaPoolOhlcv(req.params.address, timeframe);
+      res.json(data);
+    } catch (err) {
+      res.status(502).json({ error: 'Failed to fetch pool OHLCV', details: String(err) });
+    }
+  });
+
+  app.get('/api/solana/survival', async (req, res) => {
+    try {
+      const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
+      const { pools, source } = await getSolanaSurvivalPools(refresh);
+      const summary = await upsertAndSummarizeSolanaSurvival(pools, source);
+      res.json(summary);
+    } catch (err) {
+      res.status(502).json({
+        error: 'Failed to compute Solana token survival metrics',
+        details: String(err),
+      });
+    }
+  });
+
+  app.get('/api/solana/narratives', async (_req, res) => {
+    try {
+      const data = await getSolanaNarratives();
+      res.json(data);
+    } catch (err) {
+      res.status(502).json({
+        error: 'Failed to compute Solana narrative rotation',
+        details: String(err),
+      });
+    }
+  });
+
+  async function buildSolanaVitalityReport(query: string): Promise<SolanaTokenVitalityReport | null> {
+    const cleanQuery = query.trim() || 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN';
+    const resolvedTarget = resolveKnownSolanaMint(cleanQuery) || cleanQuery;
+    const { pools } = await getSolanaTokenPoolsForDiagnostics(resolvedTarget);
+
+    if (pools.length === 0) {
+      if (!isValidSolanaAddress(resolvedTarget)) return null;
+      const [onChain, meta, baseline] = await Promise.all([
+        inspectSolanaTokenOnChain(resolvedTarget),
+        getSolanaTokenMeta(resolvedTarget),
+        getStoredLaunchBaseline(resolvedTarget),
+      ]);
+      if (!onChain.verifiedMint && onChain.recentTxSampleCount === 0) {
+        return null;
+      }
+
+      const initialLiquidityUsd = baseline?.initialLiquidityUsd ?? null;
+      const concStatus: SolanaVitalityCheck['status'] =
+        onChain.top10ConcentrationPct === null
+          ? 'warn'
+          : onChain.top10ConcentrationPct <= 35
+            ? 'pass'
+            : onChain.top10ConcentrationPct <= 65
+              ? 'warn'
+              : 'fail';
+      const authStatus: SolanaVitalityCheck['status'] =
+        onChain.mintAuthorityActive === false && onChain.freezeAuthorityActive === false
+          ? 'pass'
+          : onChain.mintAuthorityActive === null
+            ? 'warn'
+            : 'fail';
+      const recencyStatus: SolanaVitalityCheck['status'] =
+        onChain.minutesSinceLastTx === null
+          ? 'fail'
+          : onChain.minutesSinceLastTx <= 120
+            ? 'pass'
+            : onChain.minutesSinceLastTx <= 1440
+              ? 'warn'
+              : 'fail';
+
+      return {
+        mint: resolvedTarget,
+        symbol: meta?.symbol || `${resolvedTarget.slice(0, 4)}...${resolvedTarget.slice(-3)}`,
+        name: meta?.name || `SPL Token (${resolvedTarget.slice(0, 6)})`,
+        primaryPoolAddress: baseline?.poolAddress || resolvedTarget,
+        primaryDex: 'No Active DEX Pool',
+        priceUsd: 0,
+        priceChange1hPct: 0,
+        priceChange24hPct: 0,
+        vitalityStatus: 'Dormant / Illiquid',
+        lifecycleStage: 'Newborn (<24h)',
+        ageDays: 0,
+        poolCreatedAt: null,
+        totalLiquidityUsd: 0,
+        initialLiquidityUsd,
+        liquidityRetentionPct: initialLiquidityUsd ? 0 : null,
+        totalVolume24hUsd: 0,
+        turnoverRatio: 0,
+        fdvUsd: null,
+        liquidityToFdvPct: null,
+        poolCount: 0,
+        buys24h: 0,
+        sells24h: 0,
+        buyPressurePct: null,
+        onChain,
+        pools: [],
+        checks: [
+          {
+            id: 'liquidity',
+            label: 'Pool Liquidity Depth',
+            status: 'fail',
+            metric: '$0',
+            detail: 'No active Solana DEX liquidity pool found across GeckoTerminal or DexScreener.',
+          },
+          {
+            id: 'activity',
+            label: '24h Swap Activity',
+            status: 'fail',
+            metric: '$0 · 0 txns',
+            detail: 'No live AMM swap volume detected in the past 24 hours.',
+          },
+          {
+            id: 'recency',
+            label: 'On-Chain Liveness',
+            status: recencyStatus,
+            metric:
+              onChain.minutesSinceLastTx !== null
+                ? onChain.minutesSinceLastTx < 60
+                  ? `${onChain.minutesSinceLastTx}m ago`
+                  : `${Math.round(onChain.minutesSinceLastTx / 60)}h ago`
+                : `${onChain.recentTxSampleCount} recent sigs`,
+            detail: `Verified directly via ${onChain.rpcSource}.`,
+          },
+          {
+            id: 'concentration',
+            label: 'Top-10 Holder Share',
+            status: concStatus,
+            metric:
+              onChain.top10ConcentrationPct !== null
+                ? `${onChain.top10ConcentrationPct}%`
+                : 'Unavailable',
+            detail:
+              onChain.top1HolderPct !== null
+                ? `Largest single account holds ${onChain.top1HolderPct}% of total SPL supply.`
+                : 'Could not compute largest SPL token accounts.',
+          },
+          {
+            id: 'authorities',
+            label: 'Mint & Freeze Safety',
+            status: authStatus,
+            metric:
+              onChain.mintAuthorityActive === null
+                ? 'Unverified'
+                : `${onChain.mintAuthorityActive ? 'Mint Active' : 'Mint Revoked'} · ${onChain.freezeAuthorityActive ? 'Freeze Active' : 'No Freeze'}`,
+            detail:
+              authStatus === 'pass'
+                ? 'Supply is fixed and accounts cannot be frozen by deployer.'
+                : 'Active mint or freeze authority allows supply dilution or account freezing.',
+          },
+        ],
+        checkedAt: new Date().toISOString(),
+      };
+    }
+
+    const sortedPools = [...pools].sort((a, b) => b.liquidityUsd - a.liquidityUsd);
+    const primaryPool = sortedPools[0];
+    const targetMint = primaryPool.baseTokenMint || cleanQuery;
+    const sameMintPools = sortedPools.filter(
+      (p) => !primaryPool.baseTokenMint || p.baseTokenMint === primaryPool.baseTokenMint
+    );
+    const activePools = sameMintPools.length > 0 ? sameMintPools : sortedPools;
+
+    const [onChain, baseline] = await Promise.all([
+      isValidSolanaAddress(targetMint)
+        ? inspectSolanaTokenOnChain(targetMint)
+        : Promise.resolve({
+            verifiedMint: false,
+            decimals: null,
+            totalSupply: null,
+            mintAuthorityActive: null,
+            freezeAuthorityActive: null,
+            top10ConcentrationPct: null,
+            top1HolderPct: null,
+            lastTxAt: null,
+            minutesSinceLastTx: null,
+            recentTxSampleCount: 0,
+            rpcSource: 'Off-Chain Pool Lookup',
+          }),
+      getStoredLaunchBaseline(primaryPool.address || targetMint),
+    ]);
+
+    const totalLiquidityUsd = activePools.reduce((s, p) => s + p.liquidityUsd, 0);
+    const totalVolume24hUsd = activePools.reduce((s, p) => s + p.volume24hUsd, 0);
+    const buys24h = activePools.reduce((s, p) => s + p.txns24h.buys, 0);
+    const sells24h = activePools.reduce((s, p) => s + p.txns24h.sells, 0);
+    const totalTxns = buys24h + sells24h;
+    const buyPressurePct =
+      totalTxns > 0 ? Number(((buys24h / totalTxns) * 100).toFixed(1)) : null;
+
+    const createdMs = primaryPool.poolCreatedAt
+      ? new Date(primaryPool.poolCreatedAt).getTime()
+      : NaN;
+    const ageDays = Number.isFinite(createdMs)
+      ? Math.max(0, Number(((Date.now() - createdMs) / 86_400_000).toFixed(1)))
+      : 0;
+
+    const lifecycleStage: SolanaTokenVitalityReport['lifecycleStage'] =
+      ageDays >= 30
+        ? 'Established (30d+)'
+        : ageDays >= 7
+          ? 'Survival Window (7–30d)'
+          : ageDays >= 1
+            ? 'Discovery (1–7d)'
+            : 'Newborn (<24h)';
+
+    const turnoverRatio =
+      totalLiquidityUsd > 0 ? Number((totalVolume24hUsd / totalLiquidityUsd).toFixed(2)) : 0;
+    const fdvUsd = primaryPool.fdvUsd;
+    const liquidityToFdvPct =
+      fdvUsd && fdvUsd > 0 ? Number(((totalLiquidityUsd / fdvUsd) * 100).toFixed(2)) : null;
+
+    const initialLiquidityUsd = baseline?.initialLiquidityUsd ?? null;
+    const liquidityRetentionPct =
+      initialLiquidityUsd && initialLiquidityUsd > 0
+        ? Number(((primaryPool.liquidityUsd / initialLiquidityUsd) * 100).toFixed(1))
+        : null;
+
+    const liqStatus: SolanaVitalityCheck['status'] =
+      totalLiquidityUsd >= 10_000 ? 'pass' : totalLiquidityUsd >= 2_500 ? 'warn' : 'fail';
+    const actStatus: SolanaVitalityCheck['status'] =
+      totalVolume24hUsd >= 1_000 && totalTxns >= 20
+        ? 'pass'
+        : totalVolume24hUsd >= 200 || totalTxns >= 5
+          ? 'warn'
+          : 'fail';
+    const recencyStatus: SolanaVitalityCheck['status'] =
+      onChain.minutesSinceLastTx === null
+        ? totalTxns > 0
+          ? 'warn'
+          : 'fail'
+        : onChain.minutesSinceLastTx <= 120
+          ? 'pass'
+          : onChain.minutesSinceLastTx <= 1440
+            ? 'warn'
+            : 'fail';
+    const concStatus: SolanaVitalityCheck['status'] =
+      onChain.top10ConcentrationPct === null
+        ? 'warn'
+        : onChain.top10ConcentrationPct <= 35
+          ? 'pass'
+          : onChain.top10ConcentrationPct <= 65
+            ? 'warn'
+            : 'fail';
+    const authStatus: SolanaVitalityCheck['status'] =
+      onChain.mintAuthorityActive === false && onChain.freezeAuthorityActive === false
+        ? 'pass'
+        : onChain.mintAuthorityActive === null
+          ? 'warn'
+          : 'fail';
+
+    const vitalityStatus: SolanaTokenVitalityReport['vitalityStatus'] =
+      liqStatus === 'pass' && actStatus === 'pass'
+        ? 'Alive & Active'
+        : liqStatus === 'fail' || actStatus === 'fail'
+          ? 'Dormant / Illiquid'
+          : 'Thinning / Watch';
+
+    const checks: SolanaVitalityCheck[] = [
+      {
+        id: 'liquidity',
+        label: 'Pool Liquidity Depth',
+        status: liqStatus,
+        metric: `$${Math.round(totalLiquidityUsd).toLocaleString('en-US')}`,
+        detail:
+          liqStatus === 'pass'
+            ? `Exceeds $10,000 survival threshold across ${activePools.length} DEX pool(s).`
+            : liqStatus === 'warn'
+              ? 'Below $10,000 healthy threshold; vulnerable to high slippage.'
+              : 'Severely illiquid (<$2,500); minimal exit liquidity.',
+      },
+      {
+        id: 'activity',
+        label: '24h Swap Activity',
+        status: actStatus,
+        metric: `$${Math.round(totalVolume24hUsd).toLocaleString('en-US')} · ${totalTxns} txns`,
+        detail: `${buys24h} buys / ${sells24h} sells (${turnoverRatio}x liquidity turnover).`,
+      },
+      {
+        id: 'recency',
+        label: 'On-Chain Liveness',
+        status: recencyStatus,
+        metric:
+          onChain.minutesSinceLastTx !== null
+            ? onChain.minutesSinceLastTx < 60
+              ? `${onChain.minutesSinceLastTx}m ago`
+              : `${Math.round(onChain.minutesSinceLastTx / 60)}h ago`
+            : `${onChain.recentTxSampleCount} recent sigs`,
+        detail: `Verified directly via ${onChain.rpcSource}.`,
+      },
+      {
+        id: 'concentration',
+        label: 'Top-10 Holder Share',
+        status: concStatus,
+        metric:
+          onChain.top10ConcentrationPct !== null
+            ? `${onChain.top10ConcentrationPct}%`
+            : 'Unavailable',
+        detail:
+          onChain.top1HolderPct !== null
+            ? `Largest single account holds ${onChain.top1HolderPct}% of total SPL supply.`
+            : 'Could not compute largest SPL token accounts.',
+      },
+      {
+        id: 'authorities',
+        label: 'Mint & Freeze Safety',
+        status: authStatus,
+        metric:
+          onChain.mintAuthorityActive === null
+            ? 'Unverified'
+            : `${onChain.mintAuthorityActive ? 'Mint Active' : 'Mint Revoked'} · ${onChain.freezeAuthorityActive ? 'Freeze Active' : 'No Freeze'}`,
+        detail:
+          authStatus === 'pass'
+            ? 'Supply is fixed and accounts cannot be frozen by deployer.'
+            : 'Active mint or freeze authority allows supply dilution or account freezing.',
+      },
+    ];
+
+    return {
+      mint: targetMint,
+      symbol: primaryPool.baseTokenSymbol,
+      name: primaryPool.baseTokenName,
+      primaryPoolAddress: primaryPool.address,
+      primaryDex: primaryPool.dex,
+      priceUsd: primaryPool.priceUsd,
+      priceChange1hPct: primaryPool.priceChange1hPct,
+      priceChange24hPct: primaryPool.priceChange24hPct,
+      vitalityStatus,
+      lifecycleStage,
+      ageDays,
+      poolCreatedAt: primaryPool.poolCreatedAt,
+      totalLiquidityUsd,
+      initialLiquidityUsd,
+      liquidityRetentionPct,
+      totalVolume24hUsd,
+      turnoverRatio,
+      fdvUsd,
+      liquidityToFdvPct,
+      poolCount: activePools.length,
+      buys24h,
+      sells24h,
+      buyPressurePct,
+      onChain,
+      pools: activePools.slice(0, 6),
+      checks,
+      checkedAt: new Date().toISOString(),
+    };
+  }
+
+  app.get('/api/solana/vitality', async (req, res) => {
+    try {
+      const query = typeof req.query.query === 'string' ? req.query.query : '';
+      const report = await buildSolanaVitalityReport(query);
+      if (!report) {
+        res.status(404).json({
+          error: 'No active Solana DEX pool found for this mint address or symbol.',
+        });
+        return;
+      }
+      res.json(report);
+    } catch (err) {
+      res.status(502).json({
+        error: 'Failed to inspect Solana token vitality',
+        details: String(err),
+      });
+    }
+  });
+
+  app.post('/api/solana/vitality/explain', async (req, res) => {
+    const schema = z.object({
+      query: z.string().min(1).max(120),
+      language: z.string().max(30).optional(),
+    });
+    const parsed = schema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Token mint address or symbol is required.' });
+      return;
+    }
+    try {
+      const report = await buildSolanaVitalityReport(parsed.data.query);
+      if (!report) {
+        res.status(404).json({ error: 'Token not found on Solana DEX pools.' });
+        return;
+      }
+      const aiAnalysis = await explainSolanaTokenVitality(report, parsed.data.language);
+      res.json({ report, aiAnalysis });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to explain token vitality.',
+      });
+    }
+  });
+
   app.get('/api/solana/wallet/:address', async (req, res) => {
     try {
       const address = req.params.address;
@@ -280,6 +758,290 @@ async function startServer(): Promise<void> {
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Solana RPC request failed';
       res.status(502).json({ error: message });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // AI Market Intelligence Reports & Automatic Daily Market Intelligence
+  // ---------------------------------------------------------------------------
+  let dailyReportInFlight: Promise<AiMarketReport | null> | null = null;
+
+  async function ensureDailyMarketIntelligence(
+    forceRegenerate: boolean = false,
+    language: string = 'English'
+  ): Promise<AiMarketReport | null> {
+    const todayDate = new Date().toISOString().slice(0, 10);
+    if (!forceRegenerate) {
+      const existing = await getDailyMarketReport(todayDate);
+      if (existing) return existing;
+    }
+
+    if (!process.env.GEMINI_API_KEY?.trim()) {
+      return null;
+    }
+
+    if (dailyReportInFlight) {
+      return dailyReportInFlight;
+    }
+
+    dailyReportInFlight = (async (): Promise<AiMarketReport | null> => {
+      try {
+        const [
+          globalData,
+          topRes,
+          solanaRes,
+          trendingRes,
+          categoriesRes,
+          poolsRes,
+          narrativesRes,
+          survivalPoolsRes,
+        ] = await Promise.all([
+          getGlobalMarketData(),
+          getMarketCoins({ vsCurrency: 'usd', perPage: 50, page: 1 }),
+          getMarketCoins({
+            vsCurrency: 'usd',
+            perPage: 20,
+            page: 1,
+            category: 'solana-ecosystem',
+          }),
+          getTrendingCoins(),
+          getMarketCategories(),
+          getSolanaPools({ mode: 'trending' }),
+          getSolanaNarratives().catch(() => null),
+          getSolanaSurvivalPools(false).catch(() => ({ pools: [], source: 'unavailable' })),
+        ]);
+
+        const survivalSummary =
+          survivalPoolsRes.pools.length > 0
+            ? await upsertAndSummarizeSolanaSurvival(survivalPoolsRes.pools, survivalPoolsRes.source).catch(
+                () => undefined
+              )
+            : undefined;
+
+        const generated = await generateMarketIntelligenceReport({
+          period: '24h',
+          focus: 'global',
+          language,
+          isDailyAuto: true,
+          globalData,
+          topCoins: topRes.coins,
+          solanaCoins: solanaRes.coins,
+          trendingCoins: trendingRes.coins,
+          categories: categoriesRes.categories,
+          solanaPools: poolsRes.pools,
+          narratives: narrativesRes?.narratives,
+          survival: survivalSummary,
+        });
+
+        const saved = await saveMarketReport({
+          userUid: null,
+          title: generated.title,
+          period: '24h',
+          focus: 'global',
+          reportDate: todayDate,
+          marketRegime: generated.marketRegime,
+          summary: generated.summary,
+          content: JSON.stringify(generated.structured),
+          metricsJson: generated.metricsJson,
+        });
+
+        return saved;
+      } catch (err) {
+        console.warn('Automatic daily market intelligence skipped:', err);
+        return null;
+      } finally {
+        dailyReportInFlight = null;
+      }
+    })();
+
+    return dailyReportInFlight;
+  }
+
+  app.get('/api/reports/daily', async (req, res) => {
+    try {
+      const lang = typeof req.query.language === 'string' ? req.query.language : 'English';
+      const [todayReport, recentDaily] = await Promise.all([
+        ensureDailyMarketIntelligence(false, lang),
+        getRecentDailyReports(7),
+      ]);
+      const archive = todayReport
+        ? [todayReport, ...recentDaily.filter((r) => r.id !== todayReport.id)]
+        : recentDaily;
+      res.json({
+        todayReport,
+        recentDaily: archive.slice(0, 7),
+        hasGeminiKey: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Failed to load daily market intelligence.',
+      });
+    }
+  });
+
+  app.post('/api/reports/daily', async (req, res) => {
+    try {
+      const lang = typeof req.body?.language === 'string' ? req.body.language : 'English';
+      if (!process.env.GEMINI_API_KEY?.trim()) {
+        res.status(503).json({
+          error:
+            'GEMINI_API_KEY is not configured. Add GEMINI_API_KEY in Settings > Secrets to generate Daily Market Intelligence.',
+        });
+        return;
+      }
+      const report = await ensureDailyMarketIntelligence(true, lang);
+      if (!report) {
+        res.status(502).json({ error: 'Unable to synthesize daily market intelligence right now.' });
+        return;
+      }
+      const recentDaily = await getRecentDailyReports(7);
+      res.status(201).json({
+        todayReport: report,
+        recentDaily: [report, ...recentDaily.filter((r) => r.id !== report.id)].slice(0, 7),
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Failed to refresh daily report.',
+      });
+    }
+  });
+
+  app.post('/api/reports/generate', async (req, res) => {
+    const schema = z.object({
+      period: z.enum(['24h', '7d', '30d']).default('24h'),
+      focus: z.enum(['global', 'solana', 'trending', 'watchlist']).default('global'),
+      language: z.string().max(30).optional(),
+    });
+    const parsed = schema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid report parameters.' });
+      return;
+    }
+
+    let userUid: string | null = null;
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const decoded = await verifyFirebaseBearerToken(authHeader.slice(7).trim());
+      if (decoded) {
+        userUid = decoded.uid;
+        await getOrCreateUser({
+          uid: decoded.uid,
+          email: decoded.email || `${decoded.uid}@users.cryptopulse.app`,
+          displayName: decoded.name,
+          photoURL: decoded.picture,
+        });
+      }
+    }
+
+    try {
+      const [globalData, topRes, solanaRes, trendingRes, categoriesRes, poolsRes, watchlistIds] =
+        await Promise.all([
+          getGlobalMarketData(),
+          getMarketCoins({ vsCurrency: 'usd', perPage: 40, page: 1 }),
+          getMarketCoins({
+            vsCurrency: 'usd',
+            perPage: 15,
+            page: 1,
+            category: 'solana-ecosystem',
+          }),
+          getTrendingCoins(),
+          getMarketCategories(),
+          getSolanaPools({ mode: 'trending' }),
+          userUid ? getUserWatchlist(userUid).catch(() => []) : Promise.resolve<string[]>([]),
+        ]);
+
+      let watchlistCoins = [] as typeof topRes.coins;
+      if (watchlistIds.length > 0) {
+        const wlSet = new Set(watchlistIds);
+        const fromTop = topRes.coins.filter((c) => wlSet.has(c.id));
+        if (fromTop.length === watchlistIds.length) {
+          watchlistCoins = fromTop;
+        } else {
+          const extra = await getMarketCoins({
+            vsCurrency: 'usd',
+            perPage: 30,
+            page: 1,
+            ids: watchlistIds.slice(0, 30).join(','),
+          }).catch(() => ({ coins: [] }));
+          watchlistCoins = extra.coins;
+        }
+      }
+
+      const generated = await generateMarketIntelligenceReport({
+        period: parsed.data.period,
+        focus: parsed.data.focus,
+        language: parsed.data.language,
+        globalData,
+        topCoins: topRes.coins,
+        solanaCoins: solanaRes.coins,
+        trendingCoins: trendingRes.coins,
+        categories: categoriesRes.categories,
+        solanaPools: poolsRes.pools,
+        watchlistCoins,
+      });
+
+      const contentJson = JSON.stringify(generated.structured);
+      if (userUid) {
+        const savedReport = await saveMarketReport({
+          userUid,
+          title: generated.title,
+          period: parsed.data.period,
+          focus: parsed.data.focus,
+          marketRegime: generated.marketRegime,
+          summary: generated.summary,
+          content: contentJson,
+          metricsJson: generated.metricsJson,
+        });
+        res.status(201).json({
+          report: savedReport,
+          structured: generated.structured,
+          saved: true,
+        });
+        return;
+      }
+
+      const ephemeralReport: AiMarketReport = {
+        id: `preview-${crypto.randomUUID()}`,
+        userUid: null,
+        title: generated.title,
+        period: parsed.data.period,
+        focus: parsed.data.focus,
+        marketRegime: generated.marketRegime,
+        summary: generated.summary,
+        content: contentJson,
+        metricsJson: generated.metricsJson,
+        createdAt: new Date().toISOString(),
+      };
+      res.status(201).json({
+        report: ephemeralReport,
+        structured: generated.structured,
+        saved: false,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to generate AI market report.';
+      res.status(502).json({ error: message });
+    }
+  });
+
+  app.get('/api/reports', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const reports = await getMarketReportsForUser(req.user!.uid);
+      res.json({ reports });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to fetch saved reports.',
+      });
+    }
+  });
+
+  app.delete('/api/reports/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const reports = await deleteMarketReport(req.user!.uid, req.params.id);
+      res.json({ reports });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to delete report.',
+      });
     }
   });
 
@@ -870,7 +1632,9 @@ async function startServer(): Promise<void> {
   const wsClients = new Map<WebSocket, { clientId: string; userId: string | null }>();
   let lastPriceBroadcastAt: string | null = null;
 
-  app.get('/api/admin/status', requireAuth, async (req, res) => {
+  const adminLoginAttempts = new Map<string, { count: number; resetAt: number }>();
+
+  app.get('/api/admin/status', async (req, res) => {
     try {
       const configuredViaEnv = Boolean(process.env.ADMIN_PASSCODE?.trim());
       const storedCred = await getStoredAdminCredential();
@@ -886,7 +1650,7 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/admin/claim', requireAuth, async (req, res) => {
+  app.post('/api/admin/claim', async (req, res) => {
     const schema = z.object({
       passcode: z.string().min(8, 'Admin passcode must be at least 8 characters').max(128),
     });
@@ -911,7 +1675,15 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/admin/login', requireAuth, async (req, res) => {
+  app.post('/api/admin/login', async (req, res) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    const record = adminLoginAttempts.get(clientIp);
+    if (record && record.resetAt > now && record.count >= 10) {
+      res.status(429).json({ error: 'Too many login attempts. Please wait 15 minutes.' });
+      return;
+    }
+
     const schema = z.object({
       passcode: z.string().min(1, 'Passcode is required').max(128),
     });
@@ -920,15 +1692,27 @@ async function startServer(): Promise<void> {
       res.status(400).json({ error: 'Admin passcode is required.' });
       return;
     }
+
+    const recordFailure = () => {
+      const prev = adminLoginAttempts.get(clientIp);
+      if (!prev || prev.resetAt <= now) {
+        adminLoginAttempts.set(clientIp, { count: 1, resetAt: now + 15 * 60_000 });
+      } else {
+        prev.count += 1;
+      }
+    };
+
     try {
       const envPass = process.env.ADMIN_PASSCODE?.trim();
       if (envPass) {
         const a = crypto.createHash('sha256').update(parsed.data.passcode).digest();
         const b = crypto.createHash('sha256').update(envPass).digest();
         if (!crypto.timingSafeEqual(a, b)) {
+          recordFailure();
           res.status(401).json({ error: 'Invalid admin passcode.' });
           return;
         }
+        adminLoginAttempts.delete(clientIp);
         res.json({ adminToken: createAdminToken() });
         return;
       }
@@ -939,9 +1723,11 @@ async function startServer(): Promise<void> {
         return;
       }
       if (!verifyPasscode(parsed.data.passcode, stored.passwordHash, stored.passwordSalt)) {
+        recordFailure();
         res.status(401).json({ error: 'Invalid admin passcode.' });
         return;
       }
+      adminLoginAttempts.delete(clientIp);
       res.json({ adminToken: createAdminToken() });
     } catch (err) {
       res.status(500).json({
@@ -950,13 +1736,94 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.get('/api/admin/overview', requireAuth, requireAdmin, async (_req, res) => {
+  app.get('/api/admin/overview', requireAdmin, async (_req, res) => {
     try {
-      const [usersSummary, counts] = await Promise.all([
-        getAdminUsersSummaryPg(),
-        countAdminAlertsAndWallets(),
-      ]);
+      const dbStart = Date.now();
+      const [usersSummary, counts, totalReports, apiLogs, recentReports, solanaSlot, dbCheck] =
+        await Promise.all([
+          getAdminUsersSummaryPg(),
+          countAdminAlertsAndWallets(),
+          countMarketReports(),
+          getRecentApiLogs(50),
+          getRecentReportsAdmin(),
+          fetchLiveSolanaSlot().catch(() => null),
+          db
+            .execute(sql`SELECT 1`)
+            .then(() => ({ ok: true, latencyMs: Date.now() - dbStart }))
+            .catch(() => ({ ok: false, latencyMs: null })),
+        ]);
       const cacheStats = getCoinGeckoCacheStats();
+      const latestByService = new Map<string, (typeof apiLogs)[number]>();
+      for (const log of apiLogs) {
+        if (!latestByService.has(log.service)) {
+          latestByService.set(log.service, log);
+        }
+      }
+
+      const cgLog = latestByService.get('coingecko');
+      const gtLog = latestByService.get('geckoterminal');
+      const dexLog = latestByService.get('dexscreener');
+      const solLog = latestByService.get('solana-rpc');
+      const aiLog = latestByService.get('gemini-ai');
+
+      const dexHealthy = dexLog?.status === 'ok';
+      const gtHealthy = gtLog?.status !== 'error';
+      const dexPoolStatus: ServiceHealthStatus['status'] =
+        gtHealthy || dexHealthy ? 'operational' : 'degraded';
+      const dexPoolLatency =
+        gtLog?.status === 'error' && dexHealthy
+          ? (dexLog?.latencyMs ?? null)
+          : (gtLog?.latencyMs ?? dexLog?.latencyMs ?? null);
+      const dexPoolDetail =
+        gtLog?.status === 'error' && dexHealthy
+          ? 'DexScreener Solana live feed active (GeckoTerminal rate-limited)'
+          : dexHealthy
+            ? 'GeckoTerminal v2 + DexScreener Solana live feeds'
+            : 'GeckoTerminal Solana v2 live pool & OHLCV feed';
+
+      const services: ServiceHealthStatus[] = [
+        {
+          name: 'CoinGecko Market API',
+          status: cgLog?.status === 'error' ? 'degraded' : 'operational',
+          latencyMs: cgLog?.latencyMs ?? null,
+          detail: cacheStats.hasApiKey
+            ? `Key active (${cacheStats.tier} tier)`
+            : 'Public API + smart TTL cache',
+        },
+        {
+          name: 'Solana On-Chain DEX Pools',
+          status: dexPoolStatus,
+          latencyMs: dexPoolLatency,
+          detail: dexPoolDetail,
+        },
+        {
+          name: 'Solana Mainnet RPC',
+          status: solanaSlot ? 'operational' : 'degraded',
+          latencyMs: solLog?.latencyMs ?? null,
+          detail: solanaSlot
+            ? `Live slot #${solanaSlot.toLocaleString()}`
+            : 'RPC check degraded or unreachable',
+        },
+        {
+          name: 'Cloud SQL PostgreSQL',
+          status: dbCheck.ok ? 'operational' : 'degraded',
+          latencyMs: dbCheck.latencyMs,
+          detail: `${usersSummary.length} users · ${totalReports} AI reports`,
+        },
+        {
+          name: 'Gemini AI Engine',
+          status: !process.env.GEMINI_API_KEY?.trim()
+            ? 'unconfigured'
+            : aiLog?.status === 'error'
+              ? 'degraded'
+              : 'operational',
+          latencyMs: aiLog?.latencyMs ?? null,
+          detail: process.env.GEMINI_API_KEY?.trim()
+            ? 'gemini-4-hydrogen (fallback: gemini-3.1-flash-lite)'
+            : 'Missing GEMINI_API_KEY secret',
+        },
+      ];
+
       res.json({
         cache: cacheStats,
         websocket: {
@@ -967,8 +1834,12 @@ async function startServer(): Promise<void> {
           totalUsers: usersSummary.length,
           totalAlerts: counts.totalAlerts,
           totalWallets: counts.totalWallets,
+          totalReports,
           hasSolanaRpcOverride: Boolean(process.env.SOLANA_RPC_URL),
         },
+        services,
+        apiLogs,
+        recentReports,
         users: usersSummary,
       });
     } catch (err) {
@@ -978,12 +1849,12 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/admin/cache/clear', requireAuth, requireAdmin, (_req, res) => {
+  app.post('/api/admin/cache/clear', requireAdmin, (_req, res) => {
     const cleared = clearCoinGeckoCache();
     res.json({ cleared, cache: getCoinGeckoCacheStats() });
   });
 
-  app.post('/api/admin/ws/refresh', requireAuth, requireAdmin, async (_req, res, next) => {
+  app.post('/api/admin/ws/refresh', requireAdmin, async (_req, res, next) => {
     try {
       await runLivePriceCycle(true);
       res.json({ ok: true, lastBroadcastAt: lastPriceBroadcastAt, clients: wsClients.size });
@@ -992,10 +1863,14 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.delete('/api/admin/users/:id', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
-    if (req.params.id === req.user?.uid) {
-      res.status(400).json({ error: 'Cannot delete the currently signed-in account.' });
-      return;
+  app.delete('/api/admin/users/:id', requireAdmin, async (req, res) => {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const decoded = await verifyFirebaseBearerToken(authHeader.slice(7).trim());
+      if (decoded && req.params.id === decoded.uid) {
+        res.status(400).json({ error: 'Cannot delete the currently signed-in account.' });
+        return;
+      }
     }
     try {
       const deleted = await deleteUserByUid(req.params.id);
@@ -1170,6 +2045,14 @@ async function startServer(): Promise<void> {
   }
 
   setInterval(runLivePriceCycle, 10_000);
+
+  // Schedule automatic Daily Market Intelligence synthesis
+  setTimeout(() => {
+    void ensureDailyMarketIntelligence(false);
+  }, 6_000);
+  setInterval(() => {
+    void ensureDailyMarketIntelligence(false);
+  }, 6 * 3_600_000);
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`CryptoPulse server running on http://0.0.0.0:${PORT}`);

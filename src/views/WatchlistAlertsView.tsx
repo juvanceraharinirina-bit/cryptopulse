@@ -1,7 +1,17 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
   ArrowDownRight,
   ArrowUpRight,
+  BarChart3,
   Bell,
   BellRing,
   Check,
@@ -107,6 +117,18 @@ export const WatchlistAlertsView: React.FC<WatchlistAlertsViewProps> = ({
   const watchlistedCoins = useMemo(
     () => watchlist.map((id) => coinMap.get(id)).filter((c): c is MarketCoin => Boolean(c)),
     [watchlist, coinMap]
+  );
+
+  const watchlistPerfData = useMemo(
+    () =>
+      watchlistedCoins.map((c) => ({
+        symbol: c.symbol.toUpperCase(),
+        change24h: Number((c.price_change_percentage_24h ?? 0).toFixed(2)),
+        change7d: Number(
+          (c.price_change_percentage_7d_in_currency ?? c.price_change_percentage_24h ?? 0).toFixed(2)
+        ),
+      })),
+    [watchlistedCoins]
   );
 
   const availableToWatch = useMemo(
@@ -329,7 +351,7 @@ export const WatchlistAlertsView: React.FC<WatchlistAlertsViewProps> = ({
                               key={pct}
                               type="button"
                               onClick={() => applyPercentPreset(pct, coin)}
-                              className={`px-2 py-1 text-[11px] font-mono rounded-full border transition-colors ${
+                              className={`px-2 py-1 text-[11px] font-mono rounded-lg border transition-colors ${
                                 pct > 0
                                   ? 'border-emerald-500/30 text-emerald-500 hover:bg-emerald-500/10'
                                   : 'border-rose-500/30 text-rose-500 hover:bg-rose-500/10'
@@ -345,7 +367,7 @@ export const WatchlistAlertsView: React.FC<WatchlistAlertsViewProps> = ({
                               setTargetPrice(formatTargetDraft(coin.current_price));
                               targetInputRef.current?.focus();
                             }}
-                            className="px-2.5 py-1 text-[11px] font-medium rounded-full border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-blue-500 hover:text-blue-500 transition-colors"
+                            className="px-2.5 py-1 text-[11px] font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-blue-500 hover:text-blue-500 transition-colors"
                           >
                             Custom
                           </button>
@@ -383,6 +405,61 @@ export const WatchlistAlertsView: React.FC<WatchlistAlertsViewProps> = ({
         )}
       </section>
       </MotionSection>
+
+      {/* Watchlist Performance Comparison */}
+      {watchlistedCoins.length > 0 && (
+        <MotionSection delay={0.04}>
+          <section className="rounded-xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800/90 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-blue-500" />
+                <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-white">
+                  Watchlist Performance Comparison (24h vs 7d %)
+                </h2>
+              </div>
+              <span className="text-xs font-mono text-slate-500">
+                {watchlistedCoins.length} tracked asset(s)
+              </span>
+            </div>
+
+            <div className="h-52 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={watchlistPerfData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" vertical={false} />
+                  <XAxis
+                    dataKey="symbol"
+                    tick={{ fill: '#64748B', fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    tickFormatter={(v) => `${v > 0 ? '+' : ''}${v}%`}
+                    tick={{ fill: '#64748B', fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={52}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#0F172A',
+                      borderColor: '#1E293B',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                      color: '#F8FAFC',
+                    }}
+                    formatter={(val, name) => [
+                      `${Number(val ?? 0) >= 0 ? '+' : ''}${val}%`,
+                      name === 'change24h' ? '24h %' : '7d %',
+                    ]}
+                  />
+                  <Bar dataKey="change24h" name="change24h" fill="#3B82F6" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="change7d" name="change7d" fill="#10B981" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </section>
+        </MotionSection>
+      )}
 
       {/* Price Alerts Builder + Active Alerts / Notification History */}
       <MotionSection delay={0.06}>
@@ -476,7 +553,7 @@ export const WatchlistAlertsView: React.FC<WatchlistAlertsViewProps> = ({
                   key={pct}
                   type="button"
                   onClick={() => applyPercentPreset(pct)}
-                  className={`py-1.5 text-xs font-mono font-medium rounded-full border transition-colors ${
+                  className={`py-1.5 text-xs font-mono font-medium rounded-lg border transition-colors ${
                     pct > 0
                       ? 'border-emerald-500/30 text-emerald-500 hover:bg-emerald-500/10'
                       : 'border-rose-500/30 text-rose-500 hover:bg-rose-500/10'

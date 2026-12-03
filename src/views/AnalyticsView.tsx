@@ -6,6 +6,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  ComposedChart,
   Line,
   LineChart,
   ResponsiveContainer,
@@ -13,7 +14,20 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRightLeft, BellPlus, Star } from 'lucide-react';
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRightLeft,
+  BellPlus,
+  CheckCircle2,
+  Layers,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Star,
+  XCircle,
+} from 'lucide-react';
 import { CoinGeckoAttribution, CoinLogo } from '../components/CoinBadge';
 import {
   AnimatedThreeDots,
@@ -21,55 +35,165 @@ import {
   MotionSection,
 } from '../components/MotionPrimitives';
 import { api } from '../services/api';
-import { CoinDetail, CoinHistoryPoint, CurrencyCode, MarketCoin } from '../types/crypto';
+import {
+  CoinDetail,
+  CoinHistoryPoint,
+  CurrencyCode,
+  MarketCoin,
+  PoolOhlcvPoint,
+  SolanaPool,
+  SolanaTokenVitalityReport,
+  TokenSurvivalSummary,
+} from '../types/crypto';
 import {
   formatCompactCurrency,
   formatCurrency,
   formatPercent,
   formatSupply,
+  shortenAddress,
 } from '../utils/formatters';
 
 interface AnalyticsViewProps {
   coins: MarketCoin[];
   selectedCoinId: string;
+  inspectedTokenQuery?: string;
+  defaultLanguage?: string;
   watchlist: string[];
   currency: CurrencyCode;
   onSelectCoin: (coinId: string) => void;
+  onChangeInspectedTokenQuery?: (query: string) => void;
   onToggleWatchlist: (coinId: string) => void;
   onOpenAlertModal: (coin: MarketCoin) => void;
 }
 
 const COMPARE_COLORS = ['#3B82F6', '#10B981', '#F59E0B', '#A855F7'];
 
+const VITALITY_PRESETS = [
+  { label: 'JUP', query: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN' },
+  { label: 'BONK', query: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263' },
+  { label: 'RAY', query: '4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R' },
+  { label: 'WIF', query: 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm' },
+  { label: 'PYTH', query: 'HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3' },
+];
+
 export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   coins,
   selectedCoinId,
+  inspectedTokenQuery = 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN',
+  defaultLanguage = 'English',
   watchlist,
   currency,
   onSelectCoin,
+  onChangeInspectedTokenQuery,
   onToggleWatchlist,
   onOpenAlertModal,
 }) => {
   const [days, setDays] = useState<'1' | '7' | '30' | '90' | '365'>('30');
-  const [chartMode, setChartMode] = useState<'line' | 'volume' | 'range'>('line');
+  const [chartMode, setChartMode] = useState<'line' | 'volume' | 'mcap' | 'vol_mcap' | 'range'>('line');
   const [detail, setDetail] = useState<CoinDetail | null>(null);
   const [history, setHistory] = useState<CoinHistoryPoint[]>([]);
   const [loading, setLoading] = useState(true);
 
+  // Solana Token Vitality & Lifecycle Inspector state
+  const [vitalityInput, setVitalityInput] = useState(inspectedTokenQuery);
+  const [vitalityReport, setVitalityReport] = useState<SolanaTokenVitalityReport | null>(null);
+  const [vitalityLoading, setVitalityLoading] = useState(true);
+  const [vitalityError, setVitalityError] = useState('');
+  const [aiVerdict, setAiVerdict] = useState<{
+    verdictHeadline: string;
+    explanation: string;
+    livenessSignals: string[];
+    riskWatchouts: string[];
+  } | null>(null);
+  const [aiExplaining, setAiExplaining] = useState(false);
+  const [aiExplainError, setAiExplainError] = useState('');
+
   // Token converter state
   const [coinAmount, setCoinAmount] = useState('1');
 
-  // Comparison state
-  const [compareIds, setCompareIds] = useState<string[]>(['bitcoin', 'ethereum', 'solana']);
+  // Comparison state (Solana-first defaults)
+  const [compareIds, setCompareIds] = useState<string[]>([
+    'solana',
+    'jupiter-exchange-solana',
+    'raydium',
+  ]);
   const [compareData, setCompareData] = useState<
     Array<{ dateLabel: string; [coinId: string]: string | number }>
   >([]);
   const [compareLoading, setCompareLoading] = useState(false);
 
+  // Solana On-Chain DEX Pools & OHLCV state
+  const [poolMode, setPoolMode] = useState<'trending' | 'top'>('trending');
+  const [poolSearch, setPoolSearch] = useState('');
+  const [pools, setPools] = useState<SolanaPool[]>([]);
+  const [poolsLoading, setPoolsLoading] = useState(true);
+  const [selectedPool, setSelectedPool] = useState<SolanaPool | null>(null);
+  const [ohlcvTf, setOhlcvTf] = useState<'minute' | 'hour' | 'day'>('hour');
+  const [poolOhlcv, setPoolOhlcv] = useState<PoolOhlcvPoint[]>([]);
+  const [ohlcvLoading, setOhlcvLoading] = useState(false);
+
+  // Solana Token Survival Tracker state
+  const [survival, setSurvival] = useState<TokenSurvivalSummary | null>(null);
+  const [survivalLoading, setSurvivalLoading] = useState(true);
+  const [survivalFilter, setSurvivalFilter] = useState<
+    'all' | 'new_launch' | 'day_7_cohort' | 'day_30_plus' | 'healthy_liquidity' | 'illiquid'
+  >('all');
+
   const activeMarketCoin = useMemo(
     () => coins.find((c) => c.id === selectedCoinId) || coins[0],
     [coins, selectedCoinId]
   );
+
+  function runVitalityDiagnostic(query: string, scrollIntoView: boolean = false): void {
+    const clean = query.trim();
+    if (!clean) return;
+    setVitalityInput(clean);
+    onChangeInspectedTokenQuery?.(clean);
+    setVitalityLoading(true);
+    setVitalityError('');
+    setAiVerdict(null);
+    setAiExplainError('');
+    if (scrollIntoView) {
+      document.getElementById('token-vitality-inspector')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }
+    api
+      .getSolanaTokenVitality(clean)
+      .then((res) => setVitalityReport(res))
+      .catch((err) => {
+        setVitalityReport(null);
+        setVitalityError(
+          err instanceof Error ? err.message : 'Unable to locate Solana DEX pool for this token.'
+        );
+      })
+      .finally(() => setVitalityLoading(false));
+  }
+
+  useEffect(() => {
+    runVitalityDiagnostic(inspectedTokenQuery, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inspectedTokenQuery]);
+
+  async function handleExplainVitality(): Promise<void> {
+    if (!vitalityReport) return;
+    setAiExplaining(true);
+    setAiExplainError('');
+    try {
+      const res = await api.explainSolanaTokenVitality(
+        vitalityReport.mint || vitalityInput,
+        defaultLanguage
+      );
+      setAiVerdict(res.aiAnalysis);
+    } catch (err) {
+      setAiExplainError(
+        err instanceof Error ? err.message : 'Unable to generate AI liveness explanation.'
+      );
+    } finally {
+      setAiExplaining(false);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -137,6 +261,90 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     };
   }, [compareIds, days, currency]);
 
+  // Load Solana DEX Pools (GeckoTerminal)
+  useEffect(() => {
+    let cancelled = false;
+    setPoolsLoading(true);
+    const timer = setTimeout(() => {
+      api
+        .getSolanaPools(poolMode, poolSearch || undefined)
+        .then((res) => {
+          if (cancelled) return;
+          setPools(res.pools);
+          if (res.pools.length > 0) {
+            setSelectedPool((prev) =>
+              prev && res.pools.some((p) => p.address === prev.address) ? prev : res.pools[0]
+            );
+          } else {
+            setSelectedPool(null);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setPools([]);
+        })
+        .finally(() => {
+          if (!cancelled) setPoolsLoading(false);
+        });
+    }, poolSearch ? 280 : 0);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [poolMode, poolSearch]);
+
+  // Load selected Solana Pool OHLCV candles
+  useEffect(() => {
+    if (!selectedPool) {
+      setPoolOhlcv([]);
+      return;
+    }
+    let cancelled = false;
+    setOhlcvLoading(true);
+    api
+      .getSolanaPoolOhlcv(selectedPool.address, ohlcvTf)
+      .then((res) => {
+        if (!cancelled) setPoolOhlcv(res.points);
+      })
+      .catch(() => {
+        if (!cancelled) setPoolOhlcv([]);
+      })
+      .finally(() => {
+        if (!cancelled) setOhlcvLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPool?.address, ohlcvTf]);
+
+  function loadSurvival(refresh: boolean = false): void {
+    setSurvivalLoading(true);
+    api
+      .getSolanaSurvival(refresh)
+      .then((res) => setSurvival(res))
+      .catch(() => {
+        // Keep existing state if scan fails
+      })
+      .finally(() => setSurvivalLoading(false));
+  }
+
+  useEffect(() => {
+    loadSurvival(false);
+  }, []);
+
+  const filteredSurvivalTokens = useMemo(() => {
+    const list = survival?.tokens || [];
+    if (survivalFilter === 'all') return list;
+    if (
+      survivalFilter === 'new_launch' ||
+      survivalFilter === 'day_7_cohort' ||
+      survivalFilter === 'day_30_plus'
+    ) {
+      return list.filter((t) => t.cohort === survivalFilter);
+    }
+    return list.filter((t) => t.survivalStatus === survivalFilter);
+  }, [survival, survivalFilter]);
+
   const stats = useMemo(() => {
     if (history.length === 0) {
       return { min: 0, max: 0, avg: 0, changePct: 0, volatilityPct: 0 };
@@ -192,6 +400,274 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* 0. Solana Token Vitality & Lifecycle Inspector (Primary Signature Feature) */}
+      <MotionSection>
+        <section
+          id="token-vitality-inspector"
+          className="rounded-xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800/90 p-5 space-y-5"
+        >
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800/80">
+            <div>
+              <h1 className="text-lg font-display font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Activity className="w-4 h-4 text-emerald-500" />
+                <span>Solana Token Vitality &amp; Lifecycle Inspector</span>
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Live SPL mint authority, top-10 holder concentration, on-chain tx recency, and DEX liquidity depth verification
+              </p>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                runVitalityDiagnostic(vitalityInput, false);
+              }}
+              className="flex flex-wrap items-center gap-2"
+            >
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={vitalityInput}
+                  onChange={(e) => setVitalityInput(e.target.value)}
+                  placeholder="Enter Solana mint or symbol..."
+                  className="w-64 sm:w-80 pl-8 pr-3 py-2 text-xs font-mono rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={vitalityLoading}
+                className="btn-primary px-3.5 py-2 text-xs rounded-xl whitespace-nowrap"
+              >
+                <Activity className="w-3.5 h-3.5" />
+                <span>{vitalityLoading ? 'Diagnosing...' : 'Diagnose Vitality'}</span>
+              </button>
+            </form>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <span>Inspect sample tokens:</span>
+            {VITALITY_PRESETS.map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => runVitalityDiagnostic(preset.query, false)}
+                className={`px-2.5 py-1 rounded-lg font-mono text-[11px] border transition-colors ${
+                  vitalityReport?.symbol.toUpperCase() === preset.label
+                    ? 'bg-blue-600/15 border-blue-500/50 text-blue-500 font-semibold'
+                    : 'bg-slate-50 dark:bg-[#0B0E14] border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-blue-500/50'
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          {vitalityLoading ? (
+            <div className="py-10 flex items-center justify-center gap-2.5 text-xs text-slate-500">
+              <span>Inspecting Solana Mainnet RPC &amp; DEX liquidity pools</span>
+              <AnimatedThreeDots variant="wave" size="sm" dotClassName="bg-emerald-500" />
+            </div>
+          ) : vitalityError ? (
+            <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 p-4 text-xs text-rose-500">
+              {vitalityError}
+            </div>
+          ) : vitalityReport ? (
+            <div className="space-y-5">
+              {/* Token Verdict Header */}
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                    <span className="text-base font-display font-bold text-slate-900 dark:text-white">
+                      {vitalityReport.name} ({vitalityReport.symbol})
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono">{shortenAddress(vitalityReport.mint, 6, 6)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{vitalityReport.lifecycleStage}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">{vitalityReport.ageDays}d old</span>
+                  </div>
+                  <div className="flex flex-wrap items-baseline gap-3">
+                    <span className="text-2xl font-mono font-bold tabular-nums text-slate-900 dark:text-white">
+                      {formatCurrency(vitalityReport.priceUsd, 'usd')}
+                    </span>
+                    <span
+                      className={`text-xs font-mono font-semibold tabular-nums ${
+                        vitalityReport.priceChange24hPct >= 0 ? 'text-emerald-500' : 'text-rose-500'
+                      }`}
+                    >
+                      {formatPercent(vitalityReport.priceChange24hPct)} (24h)
+                    </span>
+                    <span
+                      className={`text-xs font-mono font-bold ${
+                        vitalityReport.vitalityStatus === 'Alive & Active'
+                          ? 'text-emerald-500'
+                          : vitalityReport.vitalityStatus === 'Thinning / Watch'
+                            ? 'text-amber-500'
+                            : 'text-rose-500'
+                      }`}
+                    >
+                      Status: {vitalityReport.vitalityStatus}
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={aiExplaining}
+                  onClick={() => void handleExplainVitality()}
+                  className="btn-secondary px-3.5 py-2 text-xs rounded-xl self-start lg:self-auto whitespace-nowrap"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-blue-500" />
+                  <span>{aiExplaining ? 'Analyzing On-Chain Data...' : 'Explain Verdict with AI'}</span>
+                </button>
+              </div>
+
+              {/* 4 Quantitative Vitality Metrics */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                <div className="rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3.5">
+                  <div className="text-[11px] text-slate-500">Total DEX Liquidity</div>
+                  <div className="mt-1 text-lg font-mono font-bold tabular-nums text-slate-900 dark:text-white">
+                    {formatCompactCurrency(vitalityReport.totalLiquidityUsd, 'usd')}
+                  </div>
+                  <div className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-500">
+                    {vitalityReport.poolCount} active pool(s)
+                    {vitalityReport.liquidityRetentionPct !== null
+                      ? ` · ${vitalityReport.liquidityRetentionPct}% retained`
+                      : ''}
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3.5">
+                  <div className="text-[11px] text-slate-500">24h Swap Volume</div>
+                  <div className="mt-1 text-lg font-mono font-bold tabular-nums text-slate-900 dark:text-white">
+                    {formatCompactCurrency(vitalityReport.totalVolume24hUsd, 'usd')}
+                  </div>
+                  <div className="mt-0.5 text-[11px] font-mono tabular-nums text-blue-500">
+                    {vitalityReport.turnoverRatio}x liquidity turnover
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3.5">
+                  <div className="text-[11px] text-slate-500">24h Order Flow</div>
+                  <div className="mt-1 text-lg font-mono font-bold tabular-nums">
+                    <span className="text-emerald-500">{vitalityReport.buys24h}B</span>
+                    <span className="text-slate-400 text-xs mx-1">/</span>
+                    <span className="text-rose-500">{vitalityReport.sells24h}S</span>
+                  </div>
+                  <div className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-500">
+                    {vitalityReport.buyPressurePct !== null
+                      ? `${vitalityReport.buyPressurePct}% buy pressure`
+                      : 'No swap flow recorded'}
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3.5">
+                  <div className="text-[11px] text-slate-500">SPL Supply &amp; Top-10</div>
+                  <div className="mt-1 text-lg font-mono font-bold tabular-nums text-slate-900 dark:text-white">
+                    {vitalityReport.onChain.top10ConcentrationPct !== null
+                      ? `${vitalityReport.onChain.top10ConcentrationPct}%`
+                      : '—'}
+                  </div>
+                  <div className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-500 truncate">
+                    {vitalityReport.onChain.totalSupply !== null
+                      ? `Supply ${formatSupply(vitalityReport.onChain.totalSupply)}`
+                      : vitalityReport.onChain.rpcSource}
+                  </div>
+                </div>
+              </div>
+
+              {/* 5 Data-Verified Diagnostic Checks */}
+              <div className="overflow-x-auto border border-slate-200/80 dark:border-slate-800/80 rounded-xl">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      <th className="py-2.5 pl-4 pr-3">Diagnostic Dimension</th>
+                      <th className="py-2.5 px-3">Measured Value</th>
+                      <th className="py-2.5 px-3">Evidence</th>
+                      <th className="py-2.5 pl-3 pr-4 text-right">Check</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+                    {vitalityReport.checks.map((chk) => (
+                      <tr key={chk.id}>
+                        <td className="py-2.5 pl-4 pr-3 font-semibold text-slate-900 dark:text-white">
+                          {chk.label}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                          {chk.metric}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">
+                          {chk.detail}
+                        </td>
+                        <td className="py-2.5 pl-3 pr-4 text-right font-mono font-semibold whitespace-nowrap">
+                          {chk.status === 'pass' ? (
+                            <span className="inline-flex items-center gap-1 text-emerald-500">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>PASS</span>
+                            </span>
+                          ) : chk.status === 'warn' ? (
+                            <span className="inline-flex items-center gap-1 text-amber-500">
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                              <span>WATCH</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-rose-500">
+                              <XCircle className="w-3.5 h-3.5" />
+                              <span>RISK</span>
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {aiExplainError && (
+                <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-amber-400">
+                  {aiExplainError}
+                </div>
+              )}
+
+              {aiVerdict && (
+                <div className="rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 p-4 space-y-3 text-xs">
+                  <div className="font-display font-semibold text-sm text-slate-900 dark:text-white">
+                    {aiVerdict.verdictHeadline}
+                  </div>
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {aiVerdict.explanation}
+                  </p>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-200/70 dark:border-slate-800">
+                    <div>
+                      <div className="font-mono uppercase text-[11px] text-emerald-500 font-semibold mb-1">
+                        Verified Liveness Signals
+                      </div>
+                      <ul className="list-disc pl-4 space-y-1 text-slate-600 dark:text-slate-400">
+                        {aiVerdict.livenessSignals.map((sig, i) => (
+                          <li key={i}>{sig}</li>
+                        ))}
+                      </ul>
+                    </div>
+                    <div>
+                      <div className="font-mono uppercase text-[11px] text-amber-500 font-semibold mb-1">
+                        On-Chain Risk Watchouts
+                      </div>
+                      <ul className="list-disc pl-4 space-y-1 text-slate-600 dark:text-slate-400">
+                        {aiVerdict.riskWatchouts.map((rw, i) => (
+                          <li key={i}>{rw}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : null}
+        </section>
+      </MotionSection>
+
       {/* Coin Selector Strip */}
       <MotionSection>
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -210,7 +686,17 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             </select>
 
             <div className="hidden sm:flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#12161F] border border-slate-200 dark:border-slate-800">
-              {['bitcoin', 'ethereum', 'solana', 'jupiter-exchange-solana', 'chainlink'].map((id) => {
+              {[
+                'solana',
+                'jupiter-exchange-solana',
+                'raydium',
+                'orca',
+                'bonk',
+                'dogwifcoin',
+                'pyth-network',
+                'bitcoin',
+                'ethereum',
+              ].map((id) => {
                 const found = coins.find((c) => c.id === id);
                 if (!found) return null;
                 const active = selectedCoinId === id;
@@ -304,11 +790,13 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
           <div className="flex flex-wrap items-center gap-3">
             {/* Chart Mode Switcher */}
-            <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#0B0E14]">
+            <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#0B0E14]">
               {(
                 [
-                  { id: 'line', label: 'Line' },
+                  { id: 'line', label: 'Price' },
                   { id: 'volume', label: 'Volume' },
+                  { id: 'mcap', label: 'Market Cap' },
+                  { id: 'vol_mcap', label: 'Vol & Cap' },
                   { id: 'range', label: 'High/Low' },
                 ] as const
               ).map((m) => {
@@ -318,7 +806,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                     key={m.id}
                     type="button"
                     onClick={() => setChartMode(m.id)}
-                    className={`relative px-3 py-1.5 text-xs font-medium transition-colors ${
+                    className={`relative px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                       active
                         ? 'rounded-md text-slate-900 dark:text-white'
                         : 'rounded-md text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -456,6 +944,109 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 />
                 <Bar dataKey="volume" fill="#3B82F6" radius={[4, 4, 0, 0]} />
               </BarChart>
+            </ResponsiveContainer>
+          ) : chartMode === 'mcap' ? (
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={history}>
+                <defs>
+                  <linearGradient id="mcapAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#10B981" stopOpacity={0.32} />
+                    <stop offset="95%" stopColor="#10B981" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" vertical={false} />
+                <XAxis
+                  dataKey="dateLabel"
+                  tick={{ fill: '#64748B', fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                  minTickGap={24}
+                />
+                <YAxis
+                  domain={['auto', 'auto']}
+                  tickFormatter={(v) => formatCompactCurrency(v, currency)}
+                  tick={{ fill: '#64748B', fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                  width={76}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: '#0F172A',
+                    borderColor: '#1E293B',
+                    borderRadius: '8px',
+                    fontSize: '12px',
+                    color: '#F8FAFC',
+                  }}
+                  formatter={(value) => [formatCompactCurrency(Number(value ?? 0), currency), 'Market Cap']}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="marketCap"
+                  stroke="#10B981"
+                  strokeWidth={2.2}
+                  fill="url(#mcapAreaGrad)"
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          ) : chartMode === 'vol_mcap' ? (
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart data={history}>
+                <defs>
+                  <linearGradient id="volMcapGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#10B981" stopOpacity={0.28} />
+                    <stop offset="95%" stopColor="#10B981" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" vertical={false} />
+                <XAxis
+                  dataKey="dateLabel"
+                  tick={{ fill: '#64748B', fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                  minTickGap={24}
+                />
+                <YAxis
+                  yAxisId="mcap"
+                  domain={['auto', 'auto']}
+                  tickFormatter={(v) => formatCompactCurrency(v, currency)}
+                  tick={{ fill: '#10B981', fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                  width={74}
+                />
+                <YAxis
+                  yAxisId="vol"
+                  orientation="right"
+                  tickFormatter={(v) => formatCompactCurrency(v, currency)}
+                  tick={{ fill: '#3B82F6', fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                  width={70}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: '#0F172A',
+                    borderColor: '#1E293B',
+                    borderRadius: '8px',
+                    fontSize: '12px',
+                    color: '#F8FAFC',
+                  }}
+                  formatter={(value, name) => [
+                    formatCompactCurrency(Number(value ?? 0), currency),
+                    name === 'marketCap' ? 'Market Cap' : '24h Volume',
+                  ]}
+                />
+                <Bar yAxisId="vol" dataKey="volume" fill="#3B82F6" opacity={0.5} radius={[3, 3, 0, 0]} />
+                <Area
+                  yAxisId="mcap"
+                  type="monotone"
+                  dataKey="marketCap"
+                  stroke="#10B981"
+                  strokeWidth={2.2}
+                  fill="url(#volMcapGrad)"
+                />
+              </ComposedChart>
             </ResponsiveContainer>
           ) : chartMode === 'range' ? (
             <ResponsiveContainer width="100%" height="100%">
@@ -860,6 +1451,472 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           </section>
         </MotionSection>
       </div>
+
+      {/* Solana On-Chain DEX Pools & Live OHLCV Analytics */}
+      <MotionSection delay={0.18}>
+        <section className="rounded-xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800/90 p-5 space-y-5">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800/80">
+            <div>
+              <h2 className="text-base font-display font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                <Layers className="w-4 h-4 text-emerald-500" />
+                <span>Solana On-Chain Liquidity Pools &amp; OHLCV</span>
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Inspect Raydium, Orca, Meteora &amp; PumpSwap liquidity pools, 24h swap counts, and OHLCV price candles
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800">
+                {(
+                  [
+                    { id: 'trending', label: 'Trending Pools' },
+                    { id: 'top', label: 'Top Liquidity' },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setPoolMode(m.id)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                      poolMode === m.id
+                        ? 'bg-white dark:bg-emerald-600 text-slate-900 dark:text-white font-semibold shadow-xs'
+                        : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={poolSearch}
+                  onChange={(e) => setPoolSearch(e.target.value)}
+                  placeholder="Search Solana pool or token..."
+                  className="w-52 pl-8 pr-3 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+            {/* Pools Table (Left 6 Cols) */}
+            <div className="xl:col-span-6 overflow-x-auto border border-slate-200/80 dark:border-slate-800/80 rounded-xl">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    <th className="py-2.5 pl-3.5 pr-2">Pool / DEX</th>
+                    <th className="py-2.5 px-2 text-right">Price</th>
+                    <th className="py-2.5 px-2 text-right">24h %</th>
+                    <th className="py-2.5 px-2 text-right">Volume</th>
+                    <th className="py-2.5 pl-2 pr-3.5 text-right">Liquidity</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+                  {poolsLoading && pools.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-10 text-center">
+                        <div className="inline-flex items-center gap-2 text-slate-500">
+                          <span>Loading on-chain pools</span>
+                          <AnimatedThreeDots variant="wave" size="sm" dotClassName="bg-emerald-500" />
+                        </div>
+                      </td>
+                    </tr>
+                  ) : pools.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                        No Solana pools matched your query.
+                      </td>
+                    </tr>
+                  ) : (
+                    pools.slice(0, 10).map((pool) => {
+                      const active = selectedPool?.address === pool.address;
+                      return (
+                        <tr
+                          key={pool.address}
+                          onClick={() => setSelectedPool(pool)}
+                          className={`cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-emerald-500/10'
+                              : 'hover:bg-slate-50 dark:hover:bg-[#151B27]'
+                          }`}
+                        >
+                          <td className="py-2.5 pl-3.5 pr-2">
+                            <div className="font-semibold text-slate-900 dark:text-white">
+                              {pool.name}
+                            </div>
+                            <div className="text-[11px] font-mono text-slate-500">
+                              {pool.dex} · {pool.txns24h.buys}B / {pool.txns24h.sells}S
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-900 dark:text-white">
+                            {formatCurrency(pool.priceUsd, 'usd')}
+                          </td>
+                          <td
+                            className={`py-2.5 px-2 text-right font-mono font-semibold tabular-nums ${
+                              pool.priceChange24hPct >= 0 ? 'text-emerald-500' : 'text-rose-500'
+                            }`}
+                          >
+                            {formatPercent(pool.priceChange24hPct)}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                            {formatCompactCurrency(pool.volume24hUsd, 'usd')}
+                          </td>
+                          <td className="py-2.5 pl-2 pr-3.5 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                            {formatCompactCurrency(pool.liquidityUsd, 'usd')}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Selected Pool OHLCV Chart & Activity (Right 6 Cols) */}
+            <div className="xl:col-span-6 rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-4 space-y-4">
+              {selectedPool ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-mono text-emerald-500 flex items-center gap-1.5">
+                        <Activity className="w-3.5 h-3.5" />
+                        <span>{selectedPool.dex} · On-Chain OHLCV</span>
+                      </div>
+                      <h3 className="text-sm font-display font-bold text-slate-900 dark:text-white mt-0.5">
+                        {selectedPool.name} — {formatCurrency(selectedPool.priceUsd, 'usd')}
+                      </h3>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          runVitalityDiagnostic(
+                            selectedPool.baseTokenMint || selectedPool.address,
+                            true
+                          )
+                        }
+                        className="px-2.5 py-1 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#12161F] text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-500 transition-colors"
+                      >
+                        Diagnose Mint
+                      </button>
+
+                    <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800">
+                      {(
+                        [
+                          { id: 'minute', label: '15m' },
+                          { id: 'hour', label: '1H' },
+                          { id: 'day', label: '1D' },
+                        ] as const
+                      ).map((tf) => (
+                        <button
+                          key={tf.id}
+                          type="button"
+                          onClick={() => setOhlcvTf(tf.id)}
+                          className={`px-2.5 py-1 text-xs font-mono rounded-md transition-colors ${
+                            ohlcvTf === tf.id
+                              ? 'bg-emerald-600 text-white font-semibold'
+                              : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          {tf.label}
+                        </button>
+                      ))}
+                    </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-3 text-xs">
+                    <div className="rounded-lg bg-white dark:bg-[#12161F] border border-slate-200/80 dark:border-slate-800 p-2.5">
+                      <div className="text-[11px] text-slate-500">Liquidity</div>
+                      <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                        {formatCompactCurrency(selectedPool.liquidityUsd, 'usd')}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-white dark:bg-[#12161F] border border-slate-200/80 dark:border-slate-800 p-2.5">
+                      <div className="text-[11px] text-slate-500">24h Volume</div>
+                      <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                        {formatCompactCurrency(selectedPool.volume24hUsd, 'usd')}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-white dark:bg-[#12161F] border border-slate-200/80 dark:border-slate-800 p-2.5">
+                      <div className="text-[11px] text-slate-500">FDV</div>
+                      <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                        {selectedPool.fdvUsd ? formatCompactCurrency(selectedPool.fdvUsd, 'usd') : '—'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="h-[220px] w-full">
+                    {ohlcvLoading ? (
+                      <div className="w-full h-full flex items-center justify-center gap-2 text-xs text-slate-500">
+                        <span>Fetching pool candles</span>
+                        <AnimatedThreeDots variant="wave" size="sm" dotClassName="bg-emerald-500" />
+                      </div>
+                    ) : poolOhlcv.length === 0 ? (
+                      <div className="w-full h-full flex items-center justify-center text-xs text-slate-500">
+                        OHLCV candle history unavailable for this pool.
+                      </div>
+                    ) : (
+                      <ResponsiveContainer width="100%" height="100%">
+                        <LineChart data={poolOhlcv}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" vertical={false} />
+                          <XAxis
+                            dataKey="dateLabel"
+                            tick={{ fill: '#64748B', fontSize: 10 }}
+                            axisLine={false}
+                            tickLine={false}
+                            minTickGap={22}
+                          />
+                          <YAxis
+                            domain={['auto', 'auto']}
+                            tickFormatter={(v) => formatCurrency(v, 'usd')}
+                            tick={{ fill: '#64748B', fontSize: 10 }}
+                            axisLine={false}
+                            tickLine={false}
+                            width={74}
+                          />
+                          <Tooltip
+                            contentStyle={{
+                              backgroundColor: '#0F172A',
+                              borderColor: '#1E293B',
+                              borderRadius: '8px',
+                              fontSize: '12px',
+                              color: '#F8FAFC',
+                            }}
+                            formatter={(val, name) => [
+                              formatCurrency(Number(val ?? 0), 'usd'),
+                              String(name ?? ''),
+                            ]}
+                          />
+                          <Line type="monotone" dataKey="high" name="High" stroke="#10B981" strokeWidth={1.5} dot={false} />
+                          <Line type="monotone" dataKey="close" name="Close" stroke="#3B82F6" strokeWidth={2} dot={false} />
+                          <Line type="monotone" dataKey="low" name="Low" stroke="#EF4444" strokeWidth={1.5} dot={false} />
+                        </LineChart>
+                      </ResponsiveContainer>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="py-16 text-center text-xs text-slate-500">
+                  Select a Solana DEX pool on the left to view live OHLCV telemetry.
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      </MotionSection>
+
+      {/* Solana Token Survival Tracker (7-Day & 30-Day Real Liquidity Retention) */}
+      <MotionSection delay={0.22}>
+        <section className="rounded-xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800/90 p-5 space-y-5">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800/80">
+            <div>
+              <h2 className="text-base font-display font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-blue-500" />
+                <span>Solana Token Survival Tracker (7D &amp; 30D Liquidity)</span>
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Tracks newly launched Solana tokens in PostgreSQL and measures how many retain real pool liquidity (&ge;$10K reserve &amp; &ge;$1K 24h vol) after 7 and 30 days
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={survivalLoading}
+              onClick={() => loadSurvival(true)}
+              className="btn-secondary px-3.5 py-2 text-xs rounded-xl self-start lg:self-auto"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${survivalLoading ? 'animate-spin' : ''}`} />
+              <span>{survivalLoading ? 'Scanning On-Chain...' : 'Scan New Launches'}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div className="rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3.5">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">Tracked Launches</div>
+              <div className="mt-1.5 text-xl font-mono font-bold tabular-nums text-slate-900 dark:text-white">
+                {survival ? survival.totalTracked : '—'}
+              </div>
+              <div className="mt-0.5 text-[11px] font-mono text-blue-500">
+                {survival ? `${survival.newLaunchCount} launched <7 days` : 'PostgreSQL cohort'}
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3.5">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">7-Day Survival Rate</div>
+              <div className="mt-1.5 text-xl font-mono font-bold tabular-nums text-emerald-500">
+                {survival ? `${survival.day7SurvivalRatePct}%` : '—'}
+              </div>
+              <div className="mt-0.5 text-[11px] font-mono text-slate-500">
+                {survival ? `${survival.day7Survivors} / ${survival.day7CohortTotal} age ≥7d` : 'Threshold ≥$10K'}
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3.5">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">30-Day Survival Rate</div>
+              <div className="mt-1.5 text-xl font-mono font-bold tabular-nums text-emerald-500">
+                {survival ? `${survival.day30SurvivalRatePct}%` : '—'}
+              </div>
+              <div className="mt-0.5 text-[11px] font-mono text-slate-500">
+                {survival ? `${survival.day30Survivors} / ${survival.day30CohortTotal} age ≥30d` : 'Threshold ≥$10K'}
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3.5">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">Real Liquidity Filter</div>
+              <div className="mt-1.5 text-sm font-mono font-bold tabular-nums text-slate-900 dark:text-white">
+                {survival ? formatCompactCurrency(survival.liquidityThresholdUsd, 'usd') : '$10K'} Reserve
+              </div>
+              <div className="mt-1 text-[11px] font-mono text-slate-500">
+                &ge;{survival ? formatCompactCurrency(survival.volumeThresholdUsd, 'usd') : '$1K'} 24h swap vol
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'all', label: 'All Tracked' },
+                { id: 'new_launch', label: 'New (<7d)' },
+                { id: 'day_7_cohort', label: '7–30d Cohort' },
+                { id: 'day_30_plus', label: '30d+ Survivors' },
+                { id: 'healthy_liquidity', label: 'Healthy Liquidity' },
+                { id: 'illiquid', label: 'Illiquid (<$2.5K)' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSurvivalFilter(tab.id)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                  survivalFilter === tab.id
+                    ? 'bg-blue-600/15 border-blue-500/50 text-blue-500 font-semibold'
+                    : 'bg-slate-50 dark:bg-[#0B0E14] border-slate-200 dark:border-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="overflow-x-auto border border-slate-200/80 dark:border-slate-800/80 rounded-xl">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  <th className="py-2.5 pl-4 pr-3">Token Pool / DEX</th>
+                  <th className="py-2.5 px-3 text-right">Age</th>
+                  <th className="py-2.5 px-3 text-right hidden sm:table-cell">Initial Liq.</th>
+                  <th className="py-2.5 px-3 text-right">Current Liq.</th>
+                  <th className="py-2.5 px-3 text-right">24h Volume</th>
+                  <th className="py-2.5 px-3 text-right hidden md:table-cell">24h Txns</th>
+                  <th className="py-2.5 pl-3 pr-4 text-right">Survival Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+                {survivalLoading && !survival ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-10 text-center">
+                      <div className="inline-flex items-center gap-2 text-slate-500">
+                        <span>Measuring Solana token liquidity cohorts</span>
+                        <AnimatedThreeDots variant="wave" size="sm" dotClassName="bg-blue-500" />
+                      </div>
+                    </td>
+                  </tr>
+                ) : filteredSurvivalTokens.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                      No tracked launches match the selected filter.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredSurvivalTokens.slice(0, 16).map((item) => {
+                    const statusBadge =
+                      item.survivalStatus === 'healthy_liquidity'
+                        ? {
+                            label: 'Healthy Liquidity',
+                            cls: 'text-emerald-500 bg-emerald-500/10 border-emerald-500/30',
+                          }
+                        : item.survivalStatus === 'thin_liquidity'
+                          ? {
+                              label: 'Thin Liquidity',
+                              cls: 'text-amber-500 bg-amber-500/10 border-amber-500/30',
+                            }
+                          : {
+                              label: 'Illiquid',
+                              cls: 'text-rose-500 bg-rose-500/10 border-rose-500/30',
+                            };
+                    return (
+                      <tr
+                        key={item.poolAddress}
+                        onClick={() =>
+                          runVitalityDiagnostic(item.baseTokenMint || item.poolAddress, true)
+                        }
+                        className="cursor-pointer hover:bg-slate-50 dark:hover:bg-[#151B27] transition-colors"
+                      >
+                        <td className="py-2.5 pl-4 pr-3">
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            {item.name}
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-500">
+                            {item.dex} · {item.baseTokenSymbol}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                          {item.ageDays < 1 ? `${Math.round(item.ageDays * 24)}h` : `${item.ageDays}d`}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-500 hidden sm:table-cell">
+                          {formatCompactCurrency(item.initialLiquidityUsd, 'usd')}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
+                          <div>{formatCompactCurrency(item.latestLiquidityUsd, 'usd')}</div>
+                          {item.liquidityRetentionPct !== null && (
+                            <div
+                              className={`text-[10px] ${
+                                item.liquidityRetentionPct >= 80
+                                  ? 'text-emerald-500'
+                                  : item.liquidityRetentionPct >= 40
+                                    ? 'text-amber-500'
+                                    : 'text-rose-500'
+                              }`}
+                            >
+                              {item.liquidityRetentionPct}% retained
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                          {formatCompactCurrency(item.latestVolume24hUsd, 'usd')}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-500 hidden md:table-cell">
+                          <span className="text-emerald-500">{item.buys24h}B</span> /{' '}
+                          <span className="text-rose-500">{item.sells24h}S</span>
+                        </td>
+                        <td className="py-2.5 pl-3 pr-4 text-right">
+                          <span
+                            className={`text-[11px] font-mono font-semibold ${
+                              item.survivalStatus === 'healthy_liquidity'
+                                ? 'text-emerald-500'
+                                : item.survivalStatus === 'thin_liquidity'
+                                  ? 'text-amber-500'
+                                  : 'text-rose-500'
+                            }`}
+                          >
+                            {statusBadge.label}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </MotionSection>
 
       <CoinGeckoAttribution />
     </div>

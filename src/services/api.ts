@@ -3,19 +3,26 @@ import {
   AdminAuthStatus,
   AdminOverview,
   AdminUserSummary,
+  AiMarketReport,
+  AiReportStructuredContent,
   AlertCondition,
   AlertFrequency,
   CoinDetail,
   CoinHistoryPoint,
   CurrencyCode,
   GlobalMarketData,
+  MarketCategory,
   MarketCoin,
+  PoolOhlcvPoint,
   PortfolioActivity,
   PortfolioAsset,
   PortfolioHistoryPoint,
   PriceAlert,
+  SolanaNarrativesResponse,
+  SolanaPool,
   SolanaWalletPortfolio,
   SolanaWalletRecord,
+  TokenSurvivalSummary,
   TrendingCoin,
   TriggeredNotification,
   UserProfile,
@@ -95,6 +102,9 @@ export const api = {
 
   getGlobal: () => apiFetch<GlobalMarketData>('/api/market/global'),
 
+  getMarketCategories: () =>
+    apiFetch<{ categories: MarketCategory[]; source: string }>('/api/market/categories'),
+
   getCoinDetail: (coinId: string, vsCurrency: CurrencyCode = 'usd') =>
     apiFetch<CoinDetail>(
       `/api/coins/${encodeURIComponent(coinId)}?vs_currency=${vsCurrency}`
@@ -128,8 +138,84 @@ export const api = {
       `/api/coins/prices?ids=${encodeURIComponent(ids.join(','))}`
     ),
 
+  getSolanaPools: (mode: 'trending' | 'top' = 'trending', query?: string) => {
+    const qs = new URLSearchParams({ mode });
+    if (query?.trim()) qs.set('query', query.trim());
+    return apiFetch<{ pools: SolanaPool[]; source: string }>(`/api/solana/pools?${qs.toString()}`);
+  },
+
+  getSolanaPoolOhlcv: (address: string, timeframe: 'minute' | 'hour' | 'day' = 'hour') =>
+    apiFetch<{ points: PoolOhlcvPoint[]; source: string }>(
+      `/api/solana/pools/${encodeURIComponent(address)}/ohlcv?timeframe=${encodeURIComponent(timeframe)}`
+    ),
+
   getSolanaWalletPortfolio: (address: string) =>
     apiFetch<SolanaWalletPortfolio>(`/api/solana/wallet/${encodeURIComponent(address)}`),
+
+  getSolanaSurvival: (refresh: boolean = false) =>
+    apiFetch<TokenSurvivalSummary>(
+      `/api/solana/survival${refresh ? '?refresh=1' : ''}`
+    ),
+
+  getSolanaNarratives: () =>
+    apiFetch<SolanaNarrativesResponse>('/api/solana/narratives'),
+
+  getSolanaTokenVitality: (query: string) =>
+    apiFetch<import('../types/crypto').SolanaTokenVitalityReport>(
+      `/api/solana/vitality?query=${encodeURIComponent(query.trim())}`
+    ),
+
+  explainSolanaTokenVitality: (query: string, language: string = 'English') =>
+    apiFetch<{
+      report: import('../types/crypto').SolanaTokenVitalityReport;
+      aiAnalysis: {
+        verdictHeadline: string;
+        explanation: string;
+        livenessSignals: string[];
+        riskWatchouts: string[];
+      };
+    }>('/api/solana/vitality/explain', {
+      method: 'POST',
+      body: JSON.stringify({ query: query.trim(), language }),
+    }),
+
+  // AI Market Reports & Daily Market Intelligence
+  getDailyIntelligence: (language: string = 'English') =>
+    apiFetch<{
+      todayReport: AiMarketReport | null;
+      recentDaily: AiMarketReport[];
+      hasGeminiKey: boolean;
+    }>(`/api/reports/daily?language=${encodeURIComponent(language)}`),
+
+  refreshDailyIntelligence: (language: string = 'English') =>
+    apiFetch<{
+      todayReport: AiMarketReport | null;
+      recentDaily: AiMarketReport[];
+    }>('/api/reports/daily', {
+      method: 'POST',
+      body: JSON.stringify({ language }),
+    }),
+
+  generateReport: (payload: {
+    period: '24h' | '7d' | '30d';
+    focus: 'global' | 'solana' | 'trending' | 'watchlist';
+    language?: string;
+  }) =>
+    apiFetch<{
+      report: AiMarketReport;
+      structured: AiReportStructuredContent;
+      saved: boolean;
+    }>('/api/reports/generate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getReports: () => apiFetch<{ reports: AiMarketReport[] }>('/api/reports'),
+
+  deleteReport: (id: string) =>
+    apiFetch<{ reports: AiMarketReport[] }>(`/api/reports/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 
   // Auth & Profile
   getMe: () => apiFetch<{ user: UserProfile }>('/api/auth/me'),

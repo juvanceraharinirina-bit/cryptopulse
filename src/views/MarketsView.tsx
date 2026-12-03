@@ -56,6 +56,7 @@ export const MarketsView: React.FC<MarketsViewProps> = ({
   onOpenAlertModal,
 }) => {
   const [query, setQuery] = useState('');
+  const [perfFilter, setPerfFilter] = useState<'all' | 'gainers' | 'losers'>('all');
   const [sortKey, setSortKey] = useState<SortKey>('market_cap_rank');
   const [sortAsc, setSortAsc] = useState(true);
   const [page, setPage] = useState(1);
@@ -63,7 +64,7 @@ export const MarketsView: React.FC<MarketsViewProps> = ({
 
   const filteredAndSorted = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const filtered = q
+    let filtered = q
       ? coins.filter(
           (c) =>
             c.name.toLowerCase().includes(q) ||
@@ -72,12 +73,18 @@ export const MarketsView: React.FC<MarketsViewProps> = ({
         )
       : coins;
 
+    if (perfFilter === 'gainers') {
+      filtered = filtered.filter((c) => (c.price_change_percentage_24h ?? 0) > 0);
+    } else if (perfFilter === 'losers') {
+      filtered = filtered.filter((c) => (c.price_change_percentage_24h ?? 0) < 0);
+    }
+
     return [...filtered].sort((a, b) => {
       const av = (a[sortKey] as number | null | undefined) ?? 0;
       const bv = (b[sortKey] as number | null | undefined) ?? 0;
       return sortAsc ? av - bv : bv - av;
     });
-  }, [coins, query, sortKey, sortAsc]);
+  }, [coins, query, perfFilter, sortKey, sortAsc]);
 
   const totalPages = Math.max(1, Math.ceil(filteredAndSorted.length / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -130,8 +137,34 @@ export const MarketsView: React.FC<MarketsViewProps> = ({
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="relative flex-1 sm:w-64">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#12161F] border border-slate-200 dark:border-slate-800">
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'gainers', label: 'Gainers' },
+                  { id: 'losers', label: 'Losers' },
+                ] as const
+              ).map((pf) => (
+                <button
+                  key={pf.id}
+                  type="button"
+                  onClick={() => {
+                    setPerfFilter(pf.id);
+                    setPage(1);
+                  }}
+                  className={`px-2.5 py-1 text-xs font-medium rounded transition-colors ${
+                    perfFilter === pf.id
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold shadow-sm'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {pf.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative flex-1 sm:w-56">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"

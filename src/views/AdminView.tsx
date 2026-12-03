@@ -1,12 +1,17 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
   Database,
   Eye,
   EyeOff,
+  FileText,
   KeyRound,
   Lock,
   Radio,
   RefreshCw,
+  Server,
   ShieldCheck,
   Trash2,
   Users,
@@ -31,6 +36,15 @@ export const AdminView: React.FC = () => {
   const [actionMessage, setActionMessage] = useState('');
   const [busyAction, setBusyAction] = useState<'cache' | 'ws' | 'refresh' | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [logFilter, setLogFilter] = useState<'all' | 'error'>('all');
+
+  const filteredLogs = useMemo(() => {
+    const list = overview?.apiLogs || [];
+    if (logFilter === 'error') {
+      return list.filter((l) => l.status === 'error');
+    }
+    return list;
+  }, [overview?.apiLogs, logFilter]);
 
   const loadAdminState = useCallback(async () => {
     setLoading(true);
@@ -187,7 +201,7 @@ export const AdminView: React.FC = () => {
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {needsFirstRunClaim
-                  ? 'Set a one-time server-hashed passcode to lock and unlock the F12 Administration workspace.'
+                  ? 'Set a one-time server-hashed passcode to lock and unlock the Site Vitrine Administration console.'
                   : 'Enter your administrator passcode to manage market cache, WebSocket broadcasts, and accounts.'}
               </p>
             </div>
@@ -315,23 +329,24 @@ export const AdminView: React.FC = () => {
           <div className="mt-2 text-2xl font-mono font-bold tabular-nums text-slate-900 dark:text-white">
             {overview.stats.totalUsers}
           </div>
-          <div className="mt-1 text-[11px] text-slate-400">Active isolated workspaces</div>
+          <div className="mt-1 text-[11px] text-slate-400">Registered PostgreSQL users</div>
         </div>
 
         <div className="rounded-xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800 p-4">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Configured Price Alerts</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Alerts &amp; Wallets</div>
           <div className="mt-2 text-2xl font-mono font-bold tabular-nums text-slate-900 dark:text-white">
             {overview.stats.totalAlerts}
+            <span className="text-sm font-normal text-slate-400"> / {overview.stats.totalWallets}</span>
           </div>
-          <div className="mt-1 text-[11px] text-slate-400">Server-side rule checks</div>
+          <div className="mt-1 text-[11px] text-slate-400">Armed rules / tracked wallets</div>
         </div>
 
         <div className="rounded-xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800 p-4">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Tracked Solana Wallets</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Generated AI Reports</div>
           <div className="mt-2 text-2xl font-mono font-bold tabular-nums text-slate-900 dark:text-white">
-            {overview.stats.totalWallets}
+            {overview.stats.totalReports ?? 0}
           </div>
-          <div className="mt-1 text-[11px] text-slate-400">Read-only Mainnet-Beta</div>
+          <div className="mt-1 text-[11px] text-slate-400">Persisted market syntheses</div>
         </div>
 
         <div className="rounded-xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800 p-4">
@@ -345,6 +360,60 @@ export const AdminView: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* External Services Status Monitor */}
+      {overview.services && overview.services.length > 0 && (
+        <div className="rounded-xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800 p-5">
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-2">
+              <Server className="w-4 h-4 text-blue-500" />
+              <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-white">
+                External Services &amp; Infrastructure Health
+              </h2>
+            </div>
+            <span className="text-xs font-mono text-slate-500">Live diagnostics</span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            {overview.services.map((svc) => (
+              <div
+                key={svc.name}
+                className="rounded-lg bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                    {svc.name}
+                  </span>
+                  {svc.status === 'operational' ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                  )}
+                </div>
+                <div className="mt-1.5 text-[11px] font-mono tabular-nums">
+                  <span
+                    className={
+                      svc.status === 'operational'
+                        ? 'text-emerald-500'
+                        : svc.status === 'degraded'
+                          ? 'text-rose-500'
+                          : 'text-amber-500'
+                    }
+                  >
+                    {svc.status.toUpperCase()}
+                  </span>
+                  {svc.latencyMs !== null && (
+                    <span className="text-slate-500"> · {svc.latencyMs}ms</span>
+                  )}
+                </div>
+                <div className="mt-1 text-[11px] text-slate-500 truncate" title={svc.detail}>
+                  {svc.detail}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Operational Controls */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -491,6 +560,123 @@ export const AdminView: React.FC = () => {
               ))}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {/* API Connection Logs & Errors + Generated Reports Audit */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        <div className="xl:col-span-7 rounded-xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800 overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Activity className="w-4 h-4 text-emerald-500" />
+              <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-white">
+                API Telemetry &amp; Error Logs
+              </h2>
+            </div>
+
+            <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800">
+              {(['all', 'error'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setLogFilter(mode)}
+                  className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors ${
+                    logFilter === mode
+                      ? 'bg-white dark:bg-[#171E2E] text-slate-900 dark:text-white font-semibold'
+                      : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {mode === 'all' ? 'All Calls' : 'Errors Only'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto max-h-80 overflow-y-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  <th className="py-2.5 pl-5 pr-2">Service</th>
+                  <th className="py-2.5 px-2">Endpoint</th>
+                  <th className="py-2.5 px-2 text-right">Status</th>
+                  <th className="py-2.5 px-2 text-right">Latency</th>
+                  <th className="py-2.5 pl-2 pr-5 text-right">When</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                {filteredLogs.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-5 py-8 text-center text-slate-500">
+                      {logFilter === 'error'
+                        ? 'Zero API errors logged recently.'
+                        : 'No API logs recorded yet.'}
+                    </td>
+                  </tr>
+                ) : (
+                  filteredLogs.map((log) => (
+                    <tr key={log.id} className="hover:bg-slate-50 dark:hover:bg-[#151B27]">
+                      <td className="py-2 pl-5 pr-2 font-mono font-medium text-slate-900 dark:text-white">
+                        {log.service}
+                      </td>
+                      <td className="py-2 px-2 font-mono text-[11px] text-slate-500 max-w-[180px] truncate">
+                        {log.endpoint}
+                        {log.errorMessage ? ` — ${log.errorMessage}` : ''}
+                      </td>
+                      <td
+                        className={`py-2 px-2 text-right font-mono font-semibold ${
+                          log.status === 'error' ? 'text-rose-500' : 'text-emerald-500'
+                        }`}
+                      >
+                        {log.statusCode ?? log.status.toUpperCase()}
+                      </td>
+                      <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-500">
+                        {log.latencyMs}ms
+                      </td>
+                      <td className="py-2 pl-2 pr-5 text-right text-[11px] text-slate-400 whitespace-nowrap">
+                        {formatRelativeTime(log.createdAt)}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="xl:col-span-5 rounded-xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800 overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <FileText className="w-4 h-4 text-blue-500" />
+              <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-white">
+                Recent Generated Reports
+              </h2>
+            </div>
+            <span className="text-xs font-mono text-slate-500">
+              {overview.recentReports?.length ?? 0} latest
+            </span>
+          </div>
+
+          <div className="divide-y divide-slate-100 dark:divide-slate-800/70 max-h-80 overflow-y-auto">
+            {!overview.recentReports || overview.recentReports.length === 0 ? (
+              <div className="px-5 py-8 text-center text-xs text-slate-500">
+                No AI market reports persisted yet.
+              </div>
+            ) : (
+              overview.recentReports.map((rep) => (
+                <div key={rep.id} className="px-5 py-3 text-xs">
+                  <div className="font-semibold text-slate-900 dark:text-white truncate">
+                    {rep.title}
+                  </div>
+                  <div className="mt-0.5 text-[11px] font-mono text-slate-500 flex items-center justify-between gap-2">
+                    <span>
+                      {rep.period.toUpperCase()} · {rep.focus} · {rep.marketRegime}
+                    </span>
+                    <span className="text-slate-400">{formatRelativeTime(rep.createdAt)}</span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       </div>
 

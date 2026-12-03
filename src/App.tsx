@@ -7,12 +7,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
   Activity,
-  ArrowLeft,
   BarChart3,
   Bell,
   Briefcase,
   ChevronDown,
   ChevronsLeft,
+  Compass,
+  FileText,
+  Flame,
   Globe,
   LayoutDashboard,
   LogIn,
@@ -22,7 +24,6 @@ import {
   RefreshCw,
   Search,
   Settings,
-  ShieldCheck,
   Star,
   Sun,
   Wallet,
@@ -61,16 +62,18 @@ import {
 import { playAlertChime, showBrowserNotification } from './utils/alertFeedback';
 import { formatCurrency, formatRelativeTime, shortenAddress } from './utils/formatters';
 import { AnalyticsView } from './views/AnalyticsView';
-import { AdminView } from './views/AdminView';
 import { DashboardView } from './views/DashboardView';
-import { LandingShowcase } from './views/LandingShowcase';
+import { MarketInsightsView } from './views/MarketInsightsView';
 import { MarketsView } from './views/MarketsView';
 import { PortfolioView } from './views/PortfolioView';
+import { ReportsView } from './views/ReportsView';
 import { SettingsView } from './views/SettingsView';
+import { ShowcaseView } from './views/ShowcaseView';
 import { SolanaWalletView } from './views/SolanaWalletView';
+import { TrendingTokensView } from './views/TrendingTokensView';
 import { WatchlistAlertsView } from './views/WatchlistAlertsView';
 
-type NavGroup = 'Market Intelligence' | 'Portfolio & Web3' | 'Preferences';
+type NavGroup = 'MAIN MENU' | 'SYSTEM';
 
 const NAV_ITEMS: Array<{
   id: AppTab;
@@ -78,17 +81,19 @@ const NAV_ITEMS: Array<{
   group: NavGroup;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'dashboard', label: 'Dashboard', group: 'Market Intelligence', icon: LayoutDashboard },
-  { id: 'markets', label: 'Markets', group: 'Market Intelligence', icon: Globe },
-  { id: 'analytics', label: 'Analytics', group: 'Market Intelligence', icon: BarChart3 },
-  { id: 'portfolio', label: 'Portfolio', group: 'Portfolio & Web3', icon: Briefcase },
-  { id: 'watchlist', label: 'Watchlist & Alerts', group: 'Portfolio & Web3', icon: Star },
-  { id: 'solana', label: 'Solana Wallet', group: 'Portfolio & Web3', icon: Wallet },
-  { id: 'settings', label: 'Settings', group: 'Preferences', icon: Settings },
-  { id: 'admin', label: 'Administration', group: 'Preferences', icon: ShieldCheck },
+  { id: 'dashboard', label: 'Dashboard', group: 'MAIN MENU', icon: LayoutDashboard },
+  { id: 'markets', label: 'Market Explorer', group: 'MAIN MENU', icon: Globe },
+  { id: 'analytics', label: 'Solana Analytics', group: 'MAIN MENU', icon: BarChart3 },
+  { id: 'trending', label: 'Trending Tokens', group: 'MAIN MENU', icon: Flame },
+  { id: 'insights', label: 'Market Insights', group: 'MAIN MENU', icon: Compass },
+  { id: 'watchlist', label: 'My Watchlist', group: 'MAIN MENU', icon: Star },
+  { id: 'solana', label: 'My Wallet', group: 'MAIN MENU', icon: Wallet },
+  { id: 'reports', label: 'Reports', group: 'MAIN MENU', icon: FileText },
+  { id: 'portfolio', label: 'Portfolio', group: 'SYSTEM', icon: Briefcase },
+  { id: 'settings', label: 'Settings', group: 'SYSTEM', icon: Settings },
 ];
 
-const NAV_GROUPS: NavGroup[] = ['Market Intelligence', 'Portfolio & Web3', 'Preferences'];
+const NAV_GROUPS: NavGroup[] = ['MAIN MENU', 'SYSTEM'];
 
 const CURRENCY_OPTIONS: Array<{ code: CurrencyCode; symbol: string; label: string }> = [
   { code: 'usd', symbol: '$', label: 'USD' },
@@ -99,11 +104,54 @@ const CURRENCY_OPTIONS: Array<{ code: CurrencyCode; symbol: string; label: strin
 const EASE_SETTLE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
 export default function App() {
-  const [surfaceMode, setSurfaceMode] = useState<'showcase' | 'terminal'>('showcase');
+  const [appMode, setAppMode] = useState<'showcase' | 'terminal'>(() => {
+    if (typeof window !== 'undefined' && window.location.hash === '#terminal') {
+      return 'terminal';
+    }
+    return 'showcase';
+  });
+  const [showcaseSection, setShowcaseSection] = useState<'home' | 'admin'>(() => {
+    if (typeof window !== 'undefined' && window.location.hash === '#admin') {
+      return 'admin';
+    }
+    return 'home';
+  });
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [sidebarWatchlistOpen, setSidebarWatchlistOpen] = useState(true);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+
+  useEffect(() => {
+    function syncFromHash(): void {
+      const h = window.location.hash;
+      if (h === '#admin') {
+        setAppMode('showcase');
+        setShowcaseSection('admin');
+      } else if (h === '#terminal') {
+        setAppMode('terminal');
+      } else if (h === '#vitrine') {
+        setAppMode('showcase');
+        setShowcaseSection('home');
+      }
+    }
+    window.addEventListener('hashchange', syncFromHash);
+    return () => window.removeEventListener('hashchange', syncFromHash);
+  }, []);
+
+  const enterTerminal = useCallback((tab: AppTab = 'dashboard', coinId?: string) => {
+    if (coinId) setSelectedCoinId(coinId);
+    setActiveTab(tab);
+    setAppMode('terminal');
+    window.history.replaceState(null, '', '#terminal');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const openShowcase = useCallback((section: 'home' | 'admin' = 'home') => {
+    setShowcaseSection(section);
+    setAppMode('showcase');
+    window.history.replaceState(null, '', section === 'admin' ? '#admin' : '#vitrine');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
 
   // Market State
   const [coins, setCoins] = useState<MarketCoin[]>([]);
@@ -114,7 +162,10 @@ export default function App() {
   const [marketLoading, setMarketLoading] = useState(true);
   const [category, setCategory] = useState('all');
   const [currency, setCurrency] = useState<CurrencyCode>('usd');
-  const [selectedCoinId, setSelectedCoinId] = useState('bitcoin');
+  const [selectedCoinId, setSelectedCoinId] = useState('solana');
+  const [inspectedTokenQuery, setInspectedTokenQuery] = useState(
+    'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN'
+  );
   const [priceFlashes, setPriceFlashes] = useState<Record<string, 'up' | 'down'>>({});
 
   // User Workspace State
@@ -190,12 +241,12 @@ export default function App() {
   // Sync theme class on <html>
   useEffect(() => {
     const root = document.documentElement;
-    if (surfaceMode === 'showcase' || theme === 'dark') {
+    if (theme === 'dark') {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
-  }, [theme, surfaceMode]);
+  }, [theme]);
 
   // Close popovers on outside click & wire Cmd+K / '/' search shortcut
   useEffect(() => {
@@ -213,7 +264,6 @@ export default function App() {
     }
 
     function handleKeyDown(e: KeyboardEvent): void {
-      if (surfaceMode !== 'terminal') return;
       const isCmdK = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k';
       const isSlash =
         e.key === '/' &&
@@ -238,7 +288,7 @@ export default function App() {
       document.removeEventListener('mousedown', handleOutside);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [surfaceMode]);
+  }, []);
 
   // Load market data (with silent background refresh every 45s)
   const loadMarkets = useCallback(
@@ -434,13 +484,6 @@ export default function App() {
     void loadWorkspace();
   }, [loadWorkspace]);
 
-  // Enforce showcase-only view whenever disconnected
-  useEffect(() => {
-    if (!profile.isAuthenticated && surfaceMode !== 'showcase') {
-      setSurfaceMode('showcase');
-    }
-  }, [profile.isAuthenticated, surfaceMode]);
-
   // WebSocket Live Updates (all currencies: USD, EUR, BTC)
   const handleWsTicks = useCallback(
     (ticks: Record<string, LivePriceTick>) => {
@@ -523,21 +566,14 @@ export default function App() {
     authKey,
   });
 
-  // Navigation Handlers
-  function handleEnterTerminal(tab: AppTab = 'dashboard', coinId?: string): void {
-    if (!profile.isAuthenticated) {
-      setPendingAction({ tab, coinId });
-      setAuthModalOpen(true);
-      return;
-    }
-    if (coinId) setSelectedCoinId(coinId);
-    setActiveTab(tab);
-    setSurfaceMode('terminal');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }
-
   // Action Handlers
   async function handleToggleWatchlist(coinId: string): Promise<void> {
+    if (!profile.isAuthenticated) {
+      setPendingAction({ tab: activeTab });
+      setAuthModalOpen(true);
+      showToast('Sign in with Google to save favorites to your Watchlist.', 4000);
+      return;
+    }
     const exists = watchlist.includes(coinId);
     const res = exists ? await api.removeWatchlist(coinId) : await api.addWatchlist(coinId);
     setWatchlist(res.watchlist);
@@ -550,6 +586,16 @@ export default function App() {
     setSearchQuery('');
   }
 
+  function handleRequestAlertModal(coin: MarketCoin): void {
+    if (!profile.isAuthenticated) {
+      setPendingAction({ tab: 'watchlist' });
+      setAuthModalOpen(true);
+      showToast('Sign in to configure real-time price alerts.', 4000);
+      return;
+    }
+    setAlertModalCoin(coin);
+  }
+
   async function handleCreateAlert(payload: {
     coinId: string;
     symbol: string;
@@ -559,6 +605,11 @@ export default function App() {
     condition: AlertCondition;
     frequency: AlertFrequency;
   }): Promise<void> {
+    if (!profile.isAuthenticated) {
+      setPendingAction({ tab: 'watchlist' });
+      setAuthModalOpen(true);
+      return;
+    }
     const alertCurrency = payload.currency ?? currency;
     const res = await api.createAlert({
       ...payload,
@@ -662,18 +713,44 @@ export default function App() {
     label: string;
     provider: 'Phantom' | 'Solflare' | 'Backpack' | 'WatchOnly';
   }): Promise<void> {
+    if (!profile.isAuthenticated) {
+      // Allow live visitor wallet inspection in session without requiring sign-in first
+      await api.getSolanaWalletPortfolio(payload.address);
+      const sessionWallet: SolanaWalletRecord = {
+        id: `session-${payload.address.slice(0, 8)}`,
+        label: payload.label,
+        address: payload.address,
+        provider: payload.provider,
+        network: 'mainnet-beta',
+        connectedAt: new Date().toISOString(),
+      };
+      setWallets((prev) => [
+        sessionWallet,
+        ...prev.filter((w) => w.address !== payload.address),
+      ]);
+      setActiveTab('solana');
+      showToast('Wallet connected in live session. Sign in anytime to save permanently.', 4500);
+      return;
+    }
     const res = await api.connectWallet(payload);
     setWallets(res.wallets);
     setActiveTab('solana');
-    setSurfaceMode('terminal');
   }
 
   async function handleRenameWallet(id: string, label: string): Promise<void> {
+    if (!profile.isAuthenticated) {
+      setWallets((prev) => prev.map((w) => (w.id === id ? { ...w, label } : w)));
+      return;
+    }
     const res = await api.renameWallet(id, label);
     setWallets(res.wallets);
   }
 
   async function handleRemoveWallet(id: string): Promise<void> {
+    if (!profile.isAuthenticated) {
+      setWallets((prev) => prev.filter((w) => w.id !== id));
+      return;
+    }
     const res = await api.removeWallet(id);
     setWallets(res.wallets);
   }
@@ -717,7 +794,6 @@ export default function App() {
     }));
     setAuthKey('guest');
     setActiveTab('dashboard');
-    setSurfaceMode('showcase');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -788,29 +864,26 @@ export default function App() {
       <MotionConfig reducedMotion="user">
       <ClickFeedbackOverlay />
       <AnimatePresence mode="wait">
-        {surfaceMode === 'showcase' || !profile.isAuthenticated ? (
+        {appMode === 'showcase' ? (
           <motion.div
             key="showcase-mode"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.24, ease: EASE_SETTLE }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2, ease: EASE_SETTLE }}
           >
-            <LandingShowcase
+            <ShowcaseView
               coins={coins}
               globalData={globalData}
               currency={currency}
-              priceFlashes={priceFlashes}
               solanaSlot={solanaSlot}
-              isAuthenticated={profile.isAuthenticated}
-              onEnterApp={handleEnterTerminal}
-              onOpenConnectModal={() => {
-                if (!profile.isAuthenticated) {
-                  setPendingAction('solanaModal');
-                  setAuthModalOpen(true);
-                  return;
-                }
-                setSolanaModalOpen(true);
+              theme={theme}
+              initialSection={showcaseSection}
+              onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+              onEnterTerminal={enterTerminal}
+              onSectionChange={(next) => {
+                setShowcaseSection(next);
+                window.history.replaceState(null, '', next === 'admin' ? '#admin' : '#vitrine');
               }}
             />
           </motion.div>
@@ -829,7 +902,7 @@ export default function App() {
                 sidebarCollapsed ? 'w-[76px]' : 'w-[260px]'
               }`}
             >
-              {/* Sidebar Brand Header (seamless transition without horizontal divider) */}
+              {/* Sidebar Brand Header */}
               <div className="h-16 shrink-0 px-4 flex items-center justify-between">
                 <button
                   type="button"
@@ -840,7 +913,7 @@ export default function App() {
                       setActiveTab('dashboard');
                     }
                   }}
-                  title={sidebarCollapsed ? 'Expand CryptoPulse Sidebar' : 'CryptoPulse Dashboard'}
+                  title={sidebarCollapsed ? 'Expand Solana Pulse Sidebar' : 'Solana Pulse Dashboard'}
                   className={`flex items-center gap-2.5 text-left group ${
                     sidebarCollapsed ? 'mx-auto' : ''
                   }`}
@@ -849,9 +922,14 @@ export default function App() {
                     <Activity className="w-4 h-4" />
                   </span>
                   {!sidebarCollapsed && (
-                    <span className="text-lg font-display font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-                      CryptoPulse
-                    </span>
+                    <div className="min-w-0">
+                      <div className="text-sm font-display font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap leading-tight">
+                        SOLANA PULSE
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        Solana Token Analytics
+                      </div>
+                    </div>
                   )}
                 </button>
 
@@ -1037,7 +1115,7 @@ export default function App() {
                 )}
               </div>
 
-              {/* Bottom Solana Dock + Back to Showcase */}
+              {/* Bottom Solana Dock */}
               <div className="shrink-0 p-3 border-t border-slate-200 dark:border-slate-800/80 space-y-2.5 bg-white/80 dark:bg-[#0D1119]/95">
                 {sidebarCollapsed ? (
                   <button
@@ -1082,17 +1160,16 @@ export default function App() {
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  title={sidebarCollapsed ? 'Showcase Overview' : undefined}
-                  onClick={() => {
-                    setSurfaceMode('showcase');
-                  }}
-                  className="btn-secondary w-full py-2 px-3 rounded-xl text-xs"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-                  {!sidebarCollapsed && <span>Showcase Overview</span>}
-                </button>
+                {!sidebarCollapsed && (
+                  <button
+                    type="button"
+                    onClick={() => openShowcase('home')}
+                    className="w-full py-2 px-3 rounded-xl text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#141A26] flex items-center justify-between transition-colors"
+                  >
+                    <span>Site Vitrine</span>
+                    <Globe className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </aside>
 
@@ -1116,7 +1193,7 @@ export default function App() {
 
                   {/* Contextual Breadcrumb */}
                   <div className="hidden xl:flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0 pr-1">
-                    <span>CryptoPulse</span>
+                    <span>Solana Pulse</span>
                     <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">/</span>
                     <span className="font-semibold text-slate-900 dark:text-white">
                       {NAV_ITEMS.find((i) => i.id === activeTab)?.label}
@@ -1390,17 +1467,19 @@ export default function App() {
                         onClick: () => setSolanaModalOpen(true),
                       },
                       {
-                        label: 'Watchlist & Alerts',
+                        label: 'AI Market Reports',
+                        icon: <FileText className="w-3.5 h-3.5 text-blue-500" />,
+                        onClick: () => setActiveTab('reports'),
+                      },
+                      {
+                        label: 'My Watchlist',
                         icon: <Star className="w-3.5 h-3.5 text-amber-500" />,
                         onClick: () => setActiveTab('watchlist'),
                       },
                       {
-                        label: 'Showcase Overview',
-                        icon: <ArrowLeft className="w-3.5 h-3.5" />,
-                        onClick: () => {
-                          setSurfaceMode('showcase');
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
-                        },
+                        label: 'Site Vitrine',
+                        icon: <Globe className="w-3.5 h-3.5 text-slate-500" />,
+                        onClick: () => openShowcase('home'),
                       },
                       ...(profile.isAuthenticated
                         ? [
@@ -1637,10 +1716,18 @@ export default function App() {
                         currency={currency}
                         priceFlashes={priceFlashes}
                         loading={marketLoading}
+                        defaultLanguage={profile.defaultLanguage}
                         onToggleWatchlist={handleToggleWatchlist}
                         onSelectCoin={handleSelectCoin}
-                        onOpenAlertModal={(c) => setAlertModalCoin(c)}
+                        onOpenAlertModal={handleRequestAlertModal}
                         onNavigateMarkets={() => setActiveTab('markets')}
+                        onNavigateAnalytics={() => setActiveTab('analytics')}
+                        onNavigateInsights={() => setActiveTab('insights')}
+                        onNavigateReports={() => setActiveTab('reports')}
+                        onInspectSolanaToken={(queryOrMint) => {
+                          setInspectedTokenQuery(queryOrMint);
+                          setActiveTab('analytics');
+                        }}
                       />
                     )}
 
@@ -1656,7 +1743,7 @@ export default function App() {
                         onChangeCurrency={setCurrency}
                         onToggleWatchlist={handleToggleWatchlist}
                         onSelectCoin={handleSelectCoin}
-                        onOpenAlertModal={(c) => setAlertModalCoin(c)}
+                        onOpenAlertModal={handleRequestAlertModal}
                       />
                     )}
 
@@ -1664,54 +1751,128 @@ export default function App() {
                       <AnalyticsView
                         coins={allKnownCoins}
                         selectedCoinId={selectedCoinId}
+                        inspectedTokenQuery={inspectedTokenQuery}
+                        defaultLanguage={profile.defaultLanguage}
                         watchlist={watchlist}
                         currency={currency}
                         onSelectCoin={setSelectedCoinId}
+                        onChangeInspectedTokenQuery={setInspectedTokenQuery}
                         onToggleWatchlist={handleToggleWatchlist}
-                        onOpenAlertModal={(c) => setAlertModalCoin(c)}
+                        onOpenAlertModal={handleRequestAlertModal}
+                      />
+                    )}
+
+                    {activeTab === 'trending' && (
+                      <TrendingTokensView
+                        coins={allKnownCoins}
+                        trending={trending}
+                        watchlist={watchlist}
+                        currency={currency}
+                        priceFlashes={priceFlashes}
+                        onSelectCoin={handleSelectCoin}
+                        onToggleWatchlist={handleToggleWatchlist}
+                        onOpenSolanaAnalytics={() => setActiveTab('analytics')}
+                      />
+                    )}
+
+                    {activeTab === 'insights' && (
+                      <MarketInsightsView
+                        coins={allKnownCoins}
+                        globalData={globalData}
+                        currency={currency}
+                        onSelectCoin={handleSelectCoin}
+                        onOpenReports={() => setActiveTab('reports')}
+                      />
+                    )}
+
+                    {activeTab === 'reports' && (
+                      <ReportsView
+                        isAuthenticated={profile.isAuthenticated}
+                        defaultLanguage={profile.defaultLanguage}
+                        onOpenAuthModal={() => setAuthModalOpen(true)}
                       />
                     )}
 
                     {activeTab === 'portfolio' && (
-                      <PortfolioView
-                        coins={allKnownCoins}
-                        usdPrices={usdPrices}
-                        assets={portfolioAssets}
-                        activity={portfolioActivity}
-                        currency={currency}
-                        priceFlashes={priceFlashes}
-                        onAddAsset={handleAddPortfolioAsset}
-                        onSellAsset={handleSellPortfolioAsset}
-                        onDeleteAsset={handleDeletePortfolioAsset}
-                        onSelectCoin={handleSelectCoin}
-                      />
+                      profile.isAuthenticated ? (
+                        <PortfolioView
+                          coins={allKnownCoins}
+                          usdPrices={usdPrices}
+                          assets={portfolioAssets}
+                          activity={portfolioActivity}
+                          currency={currency}
+                          priceFlashes={priceFlashes}
+                          onAddAsset={handleAddPortfolioAsset}
+                          onSellAsset={handleSellPortfolioAsset}
+                          onDeleteAsset={handleDeletePortfolioAsset}
+                          onSelectCoin={handleSelectCoin}
+                        />
+                      ) : (
+                        <div className="rounded-xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800 p-10 text-center space-y-3">
+                          <Briefcase className="w-9 h-9 text-blue-500 mx-auto" />
+                          <h2 className="text-base font-display font-semibold text-slate-900 dark:text-white">
+                            Personal Portfolio Ledger
+                          </h2>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                            Sign in with Google to record buys, sells, and cost basis in PostgreSQL.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setAuthModalOpen(true)}
+                            className="btn-primary px-4 py-2 text-xs rounded-xl"
+                          >
+                            <LogIn className="w-3.5 h-3.5" />
+                            <span>Sign In</span>
+                          </button>
+                        </div>
+                      )
                     )}
 
                     {activeTab === 'watchlist' && (
-                      <WatchlistAlertsView
-                        coins={allKnownCoins}
-                        usdPrices={usdPrices}
-                        watchlist={watchlist}
-                        alerts={alerts}
-                        notifications={notifications}
-                        currency={currency}
-                        priceFlashes={priceFlashes}
-                        lastTickAt={lastTickAt}
-                        soundEnabled={profile.soundEnabled}
-                        onToggleSound={(enabled) => {
-                          void handleSaveProfile({ soundEnabled: enabled });
-                        }}
-                        onToggleWatchlist={handleToggleWatchlist}
-                        onSelectCoin={handleSelectCoin}
-                        onCreateAlert={handleCreateAlert}
-                        onToggleAlert={handleToggleAlert}
-                        onUpdateAlertPrice={handleUpdateAlertPrice}
-                        onDeleteAlert={handleDeleteAlert}
-                        onEvaluateAlertsNow={handleEvaluateAlertsNow}
-                        onMarkNotificationsRead={handleMarkNotificationsRead}
-                        onDeleteNotification={handleDeleteNotification}
-                        onClearNotifications={handleClearNotifications}
-                      />
+                      <div className="space-y-4">
+                        {!profile.isAuthenticated && (
+                          <div className="rounded-xl bg-blue-500/10 border border-blue-500/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                            <span className="text-slate-700 dark:text-slate-200">
+                              Sign in with Google to save Watchlist tokens and armed Price Alerts to your PostgreSQL account.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setAuthModalOpen(true)}
+                              className="btn-primary px-3 py-1.5 text-xs rounded-lg"
+                            >
+                              Sign In
+                            </button>
+                          </div>
+                        )}
+                        <WatchlistAlertsView
+                          coins={allKnownCoins}
+                          usdPrices={usdPrices}
+                          watchlist={watchlist}
+                          alerts={alerts}
+                          notifications={notifications}
+                          currency={currency}
+                          priceFlashes={priceFlashes}
+                          lastTickAt={lastTickAt}
+                          soundEnabled={profile.soundEnabled}
+                          onToggleSound={(enabled) => {
+                            if (profile.isAuthenticated) {
+                              void handleSaveProfile({ soundEnabled: enabled });
+                            }
+                          }}
+                          onToggleWatchlist={handleToggleWatchlist}
+                          onSelectCoin={handleSelectCoin}
+                          onCreateAlert={handleCreateAlert}
+                          onToggleAlert={handleToggleAlert}
+                          onUpdateAlertPrice={handleUpdateAlertPrice}
+                          onDeleteAlert={handleDeleteAlert}
+                          onEvaluateAlertsNow={
+                            profile.isAuthenticated ? handleEvaluateAlertsNow : undefined
+                          }
+                          onMarkNotificationsRead={handleMarkNotificationsRead}
+                          onDeleteNotification={handleDeleteNotification}
+                          onClearNotifications={handleClearNotifications}
+                        />
+                      </div>
                     )}
 
                     {activeTab === 'solana' && (
@@ -1740,8 +1901,6 @@ export default function App() {
                         }}
                       />
                     )}
-
-                    {activeTab === 'admin' && <AdminView />}
                   </motion.div>
                 </AnimatePresence>
               </main>
@@ -1749,7 +1908,7 @@ export default function App() {
               {/* Compact Bottom Navigation for Small Mobile Viewports */}
               <nav
                 aria-label="Mobile Navigation"
-                className="md:hidden fixed bottom-0 inset-x-0 z-40 h-14 px-2 bg-white/95 dark:bg-[#0D1119]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800/80 flex items-center justify-around"
+                className="md:hidden fixed bottom-0 inset-x-0 z-40 h-14 px-2 bg-white/95 dark:bg-[#0D1119]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800/80 flex items-center gap-1 overflow-x-auto"
               >
                 {NAV_ITEMS.map((item) => {
                   const Icon = item.icon;
@@ -1761,7 +1920,7 @@ export default function App() {
                       aria-label={item.label}
                       aria-current={isActive ? 'page' : undefined}
                       onClick={() => setActiveTab(item.id)}
-                      className={`p-2.5 transition-colors ${
+                      className={`p-2.5 shrink-0 transition-colors ${
                         isActive
                           ? 'rounded-xl text-blue-600 dark:text-blue-400 bg-blue-500/10'
                           : 'rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -1777,15 +1936,15 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Live Triggered Alert Toast (only inside authenticated terminal) */}
+      {/* Live Toast */}
       <AnimatePresence>
-        {profile.isAuthenticated && surfaceMode === 'terminal' && toastMessage && (
+        {toastMessage && (
           <motion.div
             initial={{ opacity: 0, y: 14, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.96 }}
             transition={{ duration: 0.18, ease: EASE_SETTLE }}
-            className="fixed bottom-5 right-5 z-50 max-w-sm rounded-xl bg-slate-900 border border-emerald-500/50 text-white px-4 py-3 shadow-2xl flex items-center justify-between gap-3"
+            className="fixed bottom-16 md:bottom-5 right-5 z-50 max-w-sm rounded-xl bg-slate-900 border border-emerald-500/50 text-white px-4 py-3 shadow-2xl flex items-center justify-between gap-3"
           >
             <span className="text-xs font-medium">{toastMessage}</span>
             <button
@@ -1811,40 +1970,28 @@ export default function App() {
           setAuthKey(user.id);
           if (pendingAction === 'solanaModal') {
             setActiveTab('solana');
-            setSurfaceMode('terminal');
             setSolanaModalOpen(true);
           } else if (pendingAction) {
             if (pendingAction.coinId) setSelectedCoinId(pendingAction.coinId);
             setActiveTab(pendingAction.tab);
-            setSurfaceMode('terminal');
-          } else {
-            setActiveTab('dashboard');
-            setSurfaceMode('terminal');
           }
           setPendingAction(null);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
-        onSwitchToSolanaWallet={
-          profile.isAuthenticated ? () => setSolanaModalOpen(true) : undefined
-        }
+        onSwitchToSolanaWallet={() => setSolanaModalOpen(true)}
       />
 
-      {profile.isAuthenticated && (
-        <>
-          <SolanaConnectModal
-            isOpen={solanaModalOpen}
-            onClose={() => setSolanaModalOpen(false)}
-            onConnect={handleConnectWallet}
-          />
+      <SolanaConnectModal
+        isOpen={solanaModalOpen}
+        onClose={() => setSolanaModalOpen(false)}
+        onConnect={handleConnectWallet}
+      />
 
-          <QuickAlertModal
-            coin={alertModalCoin}
-            currency={currency}
-            onClose={() => setAlertModalCoin(null)}
-            onCreateAlert={handleCreateAlert}
-          />
-        </>
-      )}
+      <QuickAlertModal
+        coin={alertModalCoin}
+        currency={currency}
+        onClose={() => setAlertModalCoin(null)}
+        onCreateAlert={handleCreateAlert}
+      />
     </MotionConfig>
     </ErrorBoundary>
   );

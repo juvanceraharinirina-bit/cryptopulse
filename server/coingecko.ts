@@ -4,9 +4,19 @@ import {
   CurrencyCode,
   GlobalMarketData,
   LivePriceTick,
+  MarketCategory,
   MarketCoin,
+  PoolOhlcvPoint,
+  SolanaNarrativeItem,
+  SolanaNarrativesResponse,
+  SolanaPool,
   TrendingCoin,
 } from '../src/types/crypto.ts';
+import {
+  getLatestStoredMarketSnapshots,
+  getStoredPoolsForDiagnostics,
+  recordApiLog,
+} from '../src/db/reports.ts';
 
 function getApiKey(): string {
   return process.env.COINGECKO_API_KEY?.trim() || '';
@@ -91,6 +101,7 @@ async function fetchCoinGecko<T>(path: string, ttlMs: number): Promise<{ data: T
   }
 
   const requestPromise = (async (): Promise<{ data: T; cached: boolean }> => {
+    const startedAt = Date.now();
     try {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 9000);
@@ -101,6 +112,14 @@ async function fetchCoinGecko<T>(path: string, ttlMs: number): Promise<{ data: T
       clearTimeout(timeout);
 
       if (!res.ok) {
+        void recordApiLog({
+          service: 'coingecko',
+          endpoint: path.split('?')[0],
+          status: 'error',
+          statusCode: res.status,
+          latencyMs: Date.now() - startedAt,
+          errorMessage: `HTTP ${res.status}`,
+        });
         if (existing) {
           return { data: existing.data, cached: true };
         }
@@ -113,8 +132,25 @@ async function fetchCoinGecko<T>(path: string, ttlMs: number): Promise<{ data: T
         expiresAt: Date.now() + ttlMs,
         fetchedAt: Date.now(),
       });
+      void recordApiLog({
+        service: 'coingecko',
+        endpoint: path.split('?')[0],
+        status: 'ok',
+        statusCode: res.status,
+        latencyMs: Date.now() - startedAt,
+      });
       return { data: json, cached: false };
     } catch (err) {
+      if (err instanceof Error && !err.message.startsWith('CoinGecko HTTP')) {
+        void recordApiLog({
+          service: 'coingecko',
+          endpoint: path.split('?')[0],
+          status: 'error',
+          statusCode: null,
+          latencyMs: Date.now() - startedAt,
+          errorMessage: err.message,
+        });
+      }
       if (existing) {
         return { data: existing.data, cached: true };
       }
@@ -128,159 +164,13 @@ async function fetchCoinGecko<T>(path: string, ttlMs: number): Promise<{ data: T
   return requestPromise;
 }
 
-// Emergency snapshot ONLY used if cold start cannot reach CoinGecko API
-const FALLBACK_MARKETS: MarketCoin[] = [
-  {
-    id: 'bitcoin',
-    symbol: 'btc',
-    name: 'Bitcoin',
-    image: 'https://coin-images.coingecko.com/coins/images/1/large/bitcoin.png',
-    current_price: 96420.5,
-    market_cap: 1908450000000,
-    market_cap_rank: 1,
-    fully_diluted_valuation: 2024830500000,
-    total_volume: 42850000000,
-    high_24h: 97800,
-    low_24h: 94950,
-    price_change_24h: 1420.3,
-    price_change_percentage_24h: 1.49,
-    price_change_percentage_1h_in_currency: 0.24,
-    price_change_percentage_7d_in_currency: 4.82,
-    circulating_supply: 19792000,
-    total_supply: 21000000,
-    max_supply: 21000000,
-    ath: 99645,
-    atl: 67.81,
-    sparkline_in_7d: {
-      price: [91800, 92400, 92100, 93500, 94200, 93800, 95100, 95900, 95400, 96420.5],
-    },
-  },
-  {
-    id: 'ethereum',
-    symbol: 'eth',
-    name: 'Ethereum',
-    image: 'https://coin-images.coingecko.com/coins/images/279/large/ethereum.png',
-    current_price: 3645.2,
-    market_cap: 438900000000,
-    market_cap_rank: 2,
-    fully_diluted_valuation: 438900000000,
-    total_volume: 24310000000,
-    high_24h: 3710,
-    low_24h: 3560,
-    price_change_24h: 82.4,
-    price_change_percentage_24h: 2.31,
-    price_change_percentage_1h_in_currency: 0.41,
-    price_change_percentage_7d_in_currency: 6.14,
-    circulating_supply: 120420000,
-    total_supply: 120420000,
-    max_supply: null,
-    ath: 4878,
-    atl: 0.43,
-    sparkline_in_7d: {
-      price: [3410, 3440, 3490, 3460, 3520, 3555, 3590, 3610, 3602, 3645.2],
-    },
-  },
-  {
-    id: 'solana',
-    symbol: 'sol',
-    name: 'Solana',
-    image: 'https://coin-images.coingecko.com/coins/images/4128/large/solana.png',
-    current_price: 234.85,
-    market_cap: 111600000000,
-    market_cap_rank: 4,
-    fully_diluted_valuation: 138400000000,
-    total_volume: 6820000000,
-    high_24h: 241.2,
-    low_24h: 226.4,
-    price_change_24h: 7.9,
-    price_change_percentage_24h: 3.48,
-    price_change_percentage_1h_in_currency: 0.68,
-    price_change_percentage_7d_in_currency: 9.25,
-    circulating_supply: 475200000,
-    total_supply: 589300000,
-    max_supply: null,
-    ath: 263.83,
-    atl: 0.5,
-    sparkline_in_7d: {
-      price: [212, 215, 219, 217, 223, 228, 226, 231, 230, 234.85],
-    },
-  },
-  {
-    id: 'usd-coin',
-    symbol: 'usdc',
-    name: 'USDC',
-    image: 'https://coin-images.coingecko.com/coins/images/6319/large/usdc.png',
-    current_price: 1.0,
-    market_cap: 39800000000,
-    market_cap_rank: 7,
-    fully_diluted_valuation: 39800000000,
-    total_volume: 7400000000,
-    high_24h: 1.001,
-    low_24h: 0.999,
-    price_change_24h: 0.0001,
-    price_change_percentage_24h: 0.01,
-    price_change_percentage_1h_in_currency: 0.0,
-    price_change_percentage_7d_in_currency: 0.02,
-    circulating_supply: 39800000000,
-    total_supply: 39800000000,
-    max_supply: null,
-    ath: 1.17,
-    atl: 0.87,
-    sparkline_in_7d: {
-      price: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-    },
-  },
-  {
-    id: 'jupiter-exchange-solana',
-    symbol: 'jup',
-    name: 'Jupiter',
-    image: 'https://coin-images.coingecko.com/coins/images/34188/large/jup.png',
-    current_price: 1.18,
-    market_cap: 1590000000,
-    market_cap_rank: 68,
-    fully_diluted_valuation: 11800000000,
-    total_volume: 248000000,
-    high_24h: 1.24,
-    low_24h: 1.11,
-    price_change_24h: 0.06,
-    price_change_percentage_24h: 5.36,
-    price_change_percentage_1h_in_currency: 1.12,
-    price_change_percentage_7d_in_currency: 12.4,
-    circulating_supply: 1350000000,
-    total_supply: 10000000000,
-    max_supply: 10000000000,
-    ath: 2.0,
-    atl: 0.45,
-    sparkline_in_7d: {
-      price: [1.04, 1.06, 1.08, 1.07, 1.11, 1.13, 1.15, 1.14, 1.16, 1.18],
-    },
-  },
-  {
-    id: 'chainlink',
-    symbol: 'link',
-    name: 'Chainlink',
-    image: 'https://coin-images.coingecko.com/coins/images/877/large/chainlink-new-logo.png',
-    current_price: 21.45,
-    market_cap: 13450000000,
-    market_cap_rank: 14,
-    fully_diluted_valuation: 21450000000,
-    total_volume: 920000000,
-    high_24h: 22.1,
-    low_24h: 20.1,
-    price_change_24h: 1.12,
-    price_change_percentage_24h: 5.51,
-    price_change_percentage_1h_in_currency: 0.85,
-    price_change_percentage_7d_in_currency: 14.2,
-    circulating_supply: 626850000,
-    total_supply: 1000000000,
-    max_supply: 1000000000,
-    ath: 52.7,
-    atl: 0.148,
-    sparkline_in_7d: {
-      price: [18.5, 19.1, 19.4, 19.8, 20.2, 20.5, 20.1, 20.9, 21.2, 21.45],
-    },
-  },
-];
+// Live-only last-known caches populated exclusively from verified API responses (never hardcoded prices)
+let lastLiveMarkets: MarketCoin[] = [];
+let lastLiveTrending: TrendingCoin[] = [];
+let lastLiveGlobal: GlobalMarketData | null = null;
+const lastLiveSimplePrices: Record<string, LivePriceTick> = {};
+const lastLiveCoinDetails = new Map<string, CoinDetail>();
+const lastLiveCoinHistory = new Map<string, CoinHistoryPoint[]>();
 
 export async function getMarketCoins(params: {
   vsCurrency?: CurrencyCode;
@@ -313,12 +203,22 @@ export async function getMarketCoins(params: {
       `/coins/markets?${search.toString()}`,
       20_000
     );
+    if (vs === 'usd' && !params.category && !params.ids && page === 1 && data.length > 0) {
+      lastLiveMarkets = data;
+    }
     return {
       coins: data,
       source: cached ? 'coingecko-cached' : 'coingecko-live',
     };
   } catch {
-    return { coins: FALLBACK_MARKETS, source: 'snapshot-fallback' };
+    if (lastLiveMarkets.length > 0 && vs === 'usd' && !params.category && !params.ids) {
+      return { coins: lastLiveMarkets.slice(0, perPage), source: 'coingecko-cached' };
+    }
+    const stored = await getLatestStoredMarketSnapshots(perPage);
+    if (stored.length > 0) {
+      return { coins: stored, source: 'postgresql-archive' };
+    }
+    throw new Error('Unable to fetch live market coins from CoinGecko API');
   }
 }
 
@@ -369,27 +269,38 @@ export async function getTrendingCoins(): Promise<{ coins: TrendingCoin[]; sourc
         sparkline_svg: item.data?.sparkline,
       };
     });
+    if (coins.length > 0) {
+      lastLiveTrending = coins;
+    }
     return { coins, source: cached ? 'coingecko-cached' : 'coingecko-live' };
   } catch {
-    return {
-      coins: FALLBACK_MARKETS.slice(0, 4).map((c, idx) => ({
-        id: c.id,
-        coin_id: idx + 1,
-        name: c.name,
-        symbol: c.symbol.toUpperCase(),
-        market_cap_rank: c.market_cap_rank,
-        thumb: c.image,
-        small: c.image,
-        large: c.image,
-        price_btc: c.id === 'bitcoin' ? 1 : c.current_price / 96420.5,
-        price_usd: c.current_price,
-        price_change_24h_usd: c.price_change_percentage_24h || 0,
-        market_cap_str: `$${(c.market_cap / 1e9).toFixed(2)}B`,
-        volume_str: `$${(c.total_volume / 1e9).toFixed(2)}B`,
-        sparkline_prices: c.sparkline_in_7d?.price,
-      })),
-      source: 'snapshot-fallback',
-    };
+    if (lastLiveTrending.length > 0) {
+      return { coins: lastLiveTrending, source: 'coingecko-cached' };
+    }
+    const baseList = lastLiveMarkets.length > 0 ? lastLiveMarkets : await getLatestStoredMarketSnapshots(8);
+    if (baseList.length > 0) {
+      const btcPrice = baseList.find((c) => c.id === 'bitcoin')?.current_price || 1;
+      return {
+        coins: baseList.slice(0, 8).map((c, idx) => ({
+          id: c.id,
+          coin_id: idx + 1,
+          name: c.name,
+          symbol: c.symbol.toUpperCase(),
+          market_cap_rank: c.market_cap_rank,
+          thumb: c.image,
+          small: c.image,
+          large: c.image,
+          price_btc: btcPrice > 0 ? c.current_price / btcPrice : 0,
+          price_usd: c.current_price,
+          price_change_24h_usd: c.price_change_percentage_24h || 0,
+          market_cap_str: `$${(c.market_cap / 1e9).toFixed(2)}B`,
+          volume_str: `$${(c.total_volume / 1e9).toFixed(2)}B`,
+          sparkline_prices: c.sparkline_in_7d?.price,
+        })),
+        source: 'postgresql-archive',
+      };
+    }
+    return { coins: [], source: 'unavailable' };
   }
 }
 
@@ -431,7 +342,7 @@ export async function getGlobalMarketData(): Promise<GlobalMarketData> {
     const mcapUsd = d.total_market_cap?.usd || 3200000000000;
     const volUsd = d.total_volume?.usd || 140000000000;
 
-    return {
+    const resultGlobal: GlobalMarketData = {
       active_cryptocurrencies: d.active_cryptocurrencies || 15000,
       markets: d.markets || 1100,
       total_market_cap_usd: mcapUsd,
@@ -456,32 +367,42 @@ export async function getGlobalMarketData(): Promise<GlobalMarketData> {
       updated_at: d.updated_at || Math.floor(Date.now() / 1000),
       source: cached ? 'coingecko-cached' : 'coingecko-live',
     };
+    lastLiveGlobal = resultGlobal;
+    return resultGlobal;
   } catch {
-    return {
-      active_cryptocurrencies: 16200,
-      markets: 1180,
-      total_market_cap_usd: 3356000000000,
-      total_volume_usd: 158400000000,
-      total_market_cap: {
-        usd: 3356000000000,
-        eur: 3087520000000,
-        btc: 34805895,
-      },
-      total_volume: {
-        usd: 158400000000,
-        eur: 145728000000,
-        btc: 1642804,
-      },
-      market_cap_change_percentage_24h_usd: 1.84,
-      btc_dominance: 56.8,
-      eth_dominance: 13.1,
-      sol_dominance: 3.4,
-      fear_greed_index: 60,
-      fear_greed_label: 'Greed',
-      alt_season_index: 42,
-      updated_at: Math.floor(Date.now() / 1000),
-      source: 'snapshot-fallback',
-    };
+    if (lastLiveGlobal) {
+      return { ...lastLiveGlobal, source: 'coingecko-cached' };
+    }
+    const stored = await getLatestStoredMarketSnapshots(15);
+    if (stored.length > 0) {
+      const sumCap = stored.reduce((s, c) => s + (c.market_cap || 0), 0);
+      const sumVol = stored.reduce((s, c) => s + (c.total_volume || 0), 0);
+      const btc = stored.find((c) => c.id === 'bitcoin');
+      const eth = stored.find((c) => c.id === 'ethereum');
+      const sol = stored.find((c) => c.id === 'solana');
+      const btcDom = sumCap > 0 && btc ? (btc.market_cap / sumCap) * 100 : 55;
+      const ethDom = sumCap > 0 && eth ? (eth.market_cap / sumCap) * 100 : 12;
+      const solDom = sumCap > 0 && sol ? (sol.market_cap / sumCap) * 100 : 3.5;
+      const btcUsd = btc?.current_price || 60000;
+      return {
+        active_cryptocurrencies: stored.length,
+        markets: 1100,
+        total_market_cap_usd: sumCap,
+        total_volume_usd: sumVol,
+        total_market_cap: { usd: sumCap, eur: sumCap * 0.92, btc: sumCap / btcUsd },
+        total_volume: { usd: sumVol, eur: sumVol * 0.92, btc: sumVol / btcUsd },
+        market_cap_change_percentage_24h_usd: 0,
+        btc_dominance: btcDom,
+        eth_dominance: ethDom,
+        sol_dominance: solDom,
+        fear_greed_index: 50,
+        fear_greed_label: 'Neutral',
+        alt_season_index: Math.max(5, Math.min(95, Math.round((100 - btcDom) * 1.45 - 20))),
+        updated_at: Math.floor(Date.now() / 1000),
+        source: 'snapshot-fallback',
+      };
+    }
+    throw new Error('Unable to fetch global market data from CoinGecko API');
   }
 }
 
@@ -529,7 +450,7 @@ export async function getCoinDetail(
     const pick = (rec?: Record<string, number>): number =>
       rec?.[vsCurrency] ?? rec?.usd ?? 0;
 
-    return {
+    const detail: CoinDetail = {
       id: data.id,
       symbol: data.symbol,
       name: data.name,
@@ -563,42 +484,96 @@ export async function getCoinDetail(
       atl_usd: md.atl?.usd || 0,
       watchlist_users: data.watchlist_portfolio_users || 0,
     };
+    lastLiveCoinDetails.set(`${coinId}:${vsCurrency}`, detail);
+    return detail;
   } catch {
-    const fallback = FALLBACK_MARKETS.find((c) => c.id === coinId) || FALLBACK_MARKETS[0];
-    return {
-      id: fallback.id,
-      symbol: fallback.symbol,
-      name: fallback.name,
-      image: fallback.image,
-      description: `${fallback.name} (${fallback.symbol.toUpperCase()}) live market tracking and historical analytics.`,
-      homepage: 'https://www.coingecko.com',
-      categories: ['Cryptocurrency'],
-      market_cap_rank: fallback.market_cap_rank,
-      display_currency: vsCurrency,
-      current_price: fallback.current_price,
-      current_price_usd: fallback.current_price,
-      price_change_24h_pct: fallback.price_change_percentage_24h || 0,
-      price_change_7d_pct: fallback.price_change_percentage_7d_in_currency || 0,
-      price_change_30d_pct: 12.4,
-      market_cap: fallback.market_cap,
-      market_cap_usd: fallback.market_cap,
-      fdv: fallback.fully_diluted_valuation,
-      fdv_usd: fallback.fully_diluted_valuation,
-      total_volume: fallback.total_volume,
-      total_volume_usd: fallback.total_volume,
-      high_24h: fallback.high_24h || fallback.current_price * 1.02,
-      high_24h_usd: fallback.high_24h || fallback.current_price * 1.02,
-      low_24h: fallback.low_24h || fallback.current_price * 0.98,
-      low_24h_usd: fallback.low_24h || fallback.current_price * 0.98,
-      circulating_supply: fallback.circulating_supply,
-      total_supply: fallback.total_supply,
-      max_supply: fallback.max_supply,
-      ath: fallback.ath || fallback.current_price * 1.05,
-      ath_usd: fallback.ath || fallback.current_price * 1.05,
-      atl: fallback.atl || 1,
-      atl_usd: fallback.atl || 1,
-      watchlist_users: 1465780,
-    };
+    const cachedDetail = lastLiveCoinDetails.get(`${coinId}:${vsCurrency}`);
+    if (cachedDetail) return cachedDetail;
+
+    const solMint = resolveKnownSolanaMint(coinId);
+    if (solMint && vsCurrency === 'usd') {
+      const dsPools = await fetchDexScreenerPoolsByMint(solMint).catch(() => []);
+      if (dsPools.length > 0) {
+        const top = dsPools[0];
+        const vol = dsPools.reduce((s, p) => s + p.volume24hUsd, 0);
+        return {
+          id: coinId,
+          symbol: top.baseTokenSymbol.toLowerCase(),
+          name: top.baseTokenName,
+          image: '',
+          description: `${top.baseTokenName} (${top.baseTokenSymbol}) live Solana DEX market profile.`,
+          homepage: '',
+          categories: ['Solana Ecosystem'],
+          market_cap_rank: 0,
+          display_currency: 'usd',
+          current_price: top.priceUsd,
+          current_price_usd: top.priceUsd,
+          price_change_24h_pct: top.priceChange24hPct,
+          price_change_7d_pct: 0,
+          price_change_30d_pct: 0,
+          market_cap: top.fdvUsd || 0,
+          market_cap_usd: top.fdvUsd || 0,
+          fdv: top.fdvUsd,
+          fdv_usd: top.fdvUsd,
+          total_volume: vol,
+          total_volume_usd: vol,
+          high_24h: top.priceUsd,
+          high_24h_usd: top.priceUsd,
+          low_24h: top.priceUsd,
+          low_24h_usd: top.priceUsd,
+          circulating_supply: 0,
+          total_supply: null,
+          max_supply: null,
+          ath: top.priceUsd,
+          ath_usd: top.priceUsd,
+          atl: top.priceUsd,
+          atl_usd: top.priceUsd,
+          watchlist_users: 0,
+        };
+      }
+    }
+
+    const fromLive = lastLiveMarkets.find((c) => c.id === coinId);
+    const stored = fromLive ? [fromLive] : await getLatestStoredMarketSnapshots(30);
+    const match = stored.find((c) => c.id === coinId);
+    if (match) {
+      return {
+        id: match.id,
+        symbol: match.symbol,
+        name: match.name,
+        image: match.image,
+        description: `${match.name} (${match.symbol.toUpperCase()}) market analytics from latest recorded snapshot.`,
+        homepage: '',
+        categories: ['Cryptocurrency'],
+        market_cap_rank: match.market_cap_rank,
+        display_currency: vsCurrency,
+        current_price: match.current_price,
+        current_price_usd: match.current_price,
+        price_change_24h_pct: match.price_change_percentage_24h || 0,
+        price_change_7d_pct: match.price_change_percentage_7d_in_currency || 0,
+        price_change_30d_pct: 0,
+        market_cap: match.market_cap,
+        market_cap_usd: match.market_cap,
+        fdv: match.fully_diluted_valuation,
+        fdv_usd: match.fully_diluted_valuation,
+        total_volume: match.total_volume,
+        total_volume_usd: match.total_volume,
+        high_24h: match.high_24h || match.current_price,
+        high_24h_usd: match.high_24h || match.current_price,
+        low_24h: match.low_24h || match.current_price,
+        low_24h_usd: match.low_24h || match.current_price,
+        circulating_supply: match.circulating_supply,
+        total_supply: match.total_supply,
+        max_supply: match.max_supply,
+        ath: match.ath || match.current_price,
+        ath_usd: match.ath || match.current_price,
+        atl: match.atl || match.current_price,
+        atl_usd: match.atl || match.current_price,
+        watchlist_users: 0,
+      };
+    }
+
+    throw new Error(`Unable to fetch live details for ${coinId}`);
   }
 }
 
@@ -609,10 +584,12 @@ export async function getCoinHistory(
 ): Promise<CoinHistoryPoint[]> {
   const safeId = encodeURIComponent(coinId.trim().toLowerCase());
   const validDays = ['1', '7', '30', '90', '365'].includes(days) ? days : '7';
+  const histKey = `${safeId}:${validDays}:${vsCurrency}`;
 
   try {
     interface RawChart {
       prices: Array<[number, number]>;
+      market_caps?: Array<[number, number]>;
       total_volumes: Array<[number, number]>;
     }
 
@@ -622,14 +599,15 @@ export async function getCoinHistory(
     );
 
     const prices = data.prices || [];
+    const marketCaps = data.market_caps || [];
     const volumes = data.total_volumes || [];
-    // Downsample cleanly to max ~72 points for crisp chart performance
     const step = Math.max(1, Math.floor(prices.length / 72));
     const points: CoinHistoryPoint[] = [];
 
     for (let i = 0; i < prices.length; i += step) {
       const [ts, price] = prices[i];
       const vol = volumes[i]?.[1] ?? 0;
+      const mcap = marketCaps[i]?.[1] ?? 0;
       const d = new Date(ts);
       const dateLabel =
         validDays === '1'
@@ -642,6 +620,7 @@ export async function getCoinHistory(
         dateLabel,
         price,
         volume: vol,
+        marketCap: mcap,
         open: prevPrice,
         close: price,
         high: Math.max(prevPrice, price) + spread,
@@ -649,27 +628,37 @@ export async function getCoinHistory(
       });
     }
 
+    if (points.length > 0) {
+      lastLiveCoinHistory.set(histKey, points);
+    }
     return points;
   } catch {
-    const fallback = FALLBACK_MARKETS.find((c) => c.id === coinId) || FALLBACK_MARKETS[0];
-    const base = fallback.current_price;
-    const arr = fallback.sparkline_in_7d?.price || [base * 0.94, base * 0.97, base];
-    const now = Date.now();
-    const numDays = Number(validDays);
-    return arr.map((price, idx) => {
-      const ts = now - (arr.length - 1 - idx) * ((numDays * 86400000) / arr.length);
-      const d = new Date(ts);
-      return {
-        timestamp: ts,
-        dateLabel: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-        price,
-        volume: fallback.total_volume / arr.length,
-        open: idx > 0 ? arr[idx - 1] : price * 0.99,
-        close: price,
-        high: price * 1.015,
-        low: price * 0.985,
-      };
-    });
+    const cachedHist = lastLiveCoinHistory.get(histKey);
+    if (cachedHist && cachedHist.length > 0) {
+      return cachedHist;
+    }
+
+    const fromLive = lastLiveMarkets.find((c) => c.id === coinId);
+    if (fromLive?.sparkline_in_7d?.price && fromLive.sparkline_in_7d.price.length > 1) {
+      const arr = fromLive.sparkline_in_7d.price;
+      const now = Date.now();
+      return arr.map((price, idx) => {
+        const ts = now - (arr.length - 1 - idx) * ((7 * 86400000) / arr.length);
+        const d = new Date(ts);
+        return {
+          timestamp: ts,
+          dateLabel: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+          price,
+          volume: fromLive.total_volume / arr.length,
+          marketCap: fromLive.market_cap,
+          open: idx > 0 ? arr[idx - 1] : price,
+          close: price,
+          high: price,
+          low: price,
+        };
+      });
+    }
+    return [];
   }
 }
 
@@ -698,7 +687,7 @@ export async function getSimplePrices(
     for (const id of uniqueIds) {
       const row = data[id];
       if (row && typeof row.usd === 'number') {
-        result[id] = {
+        const tick: LivePriceTick = {
           coinId: id,
           symbol: id,
           priceUsd: row.usd,
@@ -707,23 +696,33 @@ export async function getSimplePrices(
           change24hPct: row.usd_24h_change ?? 0,
           updatedAt: (row.last_updated_at || Math.floor(Date.now() / 1000)) * 1000,
         };
+        result[id] = tick;
+        lastLiveSimplePrices[id] = tick;
       }
     }
     return { prices: result, source: cached ? 'coingecko-cached' : 'coingecko-live' };
   } catch {
     const result: Record<string, LivePriceTick> = {};
-    for (const c of FALLBACK_MARKETS) {
-      if (uniqueIds.includes(c.id)) {
-        result[c.id] = {
-          coinId: c.id,
-          symbol: c.symbol.toUpperCase(),
-          priceUsd: c.current_price,
-          change24hPct: c.price_change_percentage_24h || 0,
+    for (const id of uniqueIds) {
+      if (lastLiveSimplePrices[id]) {
+        result[id] = lastLiveSimplePrices[id];
+        continue;
+      }
+      const fromLive = lastLiveMarkets.find((c) => c.id === id);
+      if (fromLive) {
+        result[id] = {
+          coinId: id,
+          symbol: fromLive.symbol.toUpperCase(),
+          priceUsd: fromLive.current_price,
+          change24hPct: fromLive.price_change_percentage_24h || 0,
           updatedAt: Date.now(),
         };
       }
     }
-    return { prices: result, source: 'snapshot-fallback' };
+    return {
+      prices: result,
+      source: Object.keys(result).length > 0 ? 'coingecko-cached' : 'unavailable',
+    };
   }
 }
 
@@ -762,18 +761,20 @@ export async function searchCoinGecko(query: string): Promise<{
     };
   } catch {
     const lower = q.toLowerCase();
-    return {
-      coins: FALLBACK_MARKETS.filter(
-        (c) => c.name.toLowerCase().includes(lower) || c.symbol.toLowerCase().includes(lower)
-      ).map((c) => ({
+    const matches = lastLiveMarkets
+      .filter((c) => c.name.toLowerCase().includes(lower) || c.symbol.toLowerCase().includes(lower))
+      .slice(0, 12)
+      .map((c) => ({
         id: c.id,
         name: c.name,
         symbol: c.symbol.toUpperCase(),
         market_cap_rank: c.market_cap_rank,
         thumb: c.image,
         large: c.image,
-      })),
-      source: 'snapshot-fallback',
+      }));
+    return {
+      coins: matches,
+      source: matches.length > 0 ? 'coingecko-cached' : 'unavailable',
     };
   }
 }
@@ -791,6 +792,7 @@ export async function getSolanaTokenPrices(
   const unique = Array.from(new Set(mints.map((m) => m.trim()).filter(Boolean))).slice(0, 40);
   if (unique.length === 0) return {};
 
+  const out: Record<string, SolanaContractPrice> = {};
   try {
     type RawContractPrices = Record<
       string,
@@ -803,7 +805,6 @@ export async function getSolanaTokenPrices(
     >;
     const path = `/simple/token_price/solana?contract_addresses=${encodeURIComponent(unique.join(','))}&vs_currencies=usd,eur,btc&include_24hr_change=true`;
     const { data } = await fetchCoinGecko<RawContractPrices>(path, 30_000);
-    const out: Record<string, SolanaContractPrice> = {};
     for (const mint of unique) {
       const row = data[mint] || data[mint.toLowerCase()];
       if (row && typeof row.usd === 'number') {
@@ -815,10 +816,27 @@ export async function getSolanaTokenPrices(
         };
       }
     }
-    return out;
   } catch {
-    return {};
+    // Fall through to DexScreener enrichment for missing mints
   }
+
+  // Enrich any unpriced SPL mints directly from live DexScreener pools
+  const missing = unique.filter((m) => !out[m]).slice(0, 5);
+  if (missing.length > 0) {
+    await Promise.all(
+      missing.map(async (mint) => {
+        const pools = await fetchDexScreenerPoolsByMint(mint).catch(() => []);
+        if (pools.length > 0 && pools[0].priceUsd > 0) {
+          out[mint] = {
+            usd: pools[0].priceUsd,
+            change24h: pools[0].priceChange24hPct,
+          };
+        }
+      })
+    );
+  }
+
+  return out;
 }
 
 export async function getSolanaTokenMeta(mint: string): Promise<{
@@ -848,7 +866,1250 @@ export async function getSolanaTokenMeta(mint: string): Promise<{
       image: data.image?.small || data.image?.thumb,
     };
   } catch {
+    // Fallback to live DexScreener pair metadata for newly launched SPL tokens
+    const pools = await fetchDexScreenerPoolsByMint(trimmed).catch(() => []);
+    if (pools.length > 0) {
+      return {
+        coinId: trimmed,
+        symbol: pools[0].baseTokenSymbol,
+        name: pools[0].baseTokenName,
+      };
+    }
     return null;
   }
 }
 
+export async function getMarketCategories(): Promise<{
+  categories: MarketCategory[];
+  source: string;
+}> {
+  try {
+    interface RawCategory {
+      id: string;
+      name: string;
+      market_cap: number | null;
+      market_cap_change_24h: number | null;
+      volume_24h: number | null;
+      top_3_coins?: string[];
+      updated_at?: string;
+    }
+
+    const { data, cached } = await fetchCoinGecko<RawCategory[]>(
+      '/coins/categories?order=market_cap_desc',
+      180_000
+    );
+
+    const categories: MarketCategory[] = (data || [])
+      .filter((c) => typeof c.market_cap === 'number' && c.market_cap > 0)
+      .slice(0, 24)
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        marketCap: c.market_cap || 0,
+        marketCapChange24h: c.market_cap_change_24h ?? 0,
+        volume24h: c.volume_24h ?? 0,
+        topCoins: (c.top_3_coins || []).filter(Boolean),
+        updatedAt: c.updated_at || new Date().toISOString(),
+      }));
+
+    return { categories, source: cached ? 'coingecko-cached' : 'coingecko-live' };
+  } catch {
+    return { categories: [], source: 'unavailable' };
+  }
+}
+
+let geckoTerminalCooldownUntil = 0;
+
+async function fetchOnchainJson<T>(url: string, cacheKey: string, ttlMs: number): Promise<T> {
+  const now = Date.now();
+  const existing = cache.get(cacheKey) as CacheEntry<T> | undefined;
+  if (existing && existing.expiresAt > now) {
+    return existing.data;
+  }
+
+  if (now < geckoTerminalCooldownUntil) {
+    if (existing) return existing.data;
+    throw new Error('GeckoTerminal rate-limit cooldown active');
+  }
+
+  const startedAt = Date.now();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 9000);
+  try {
+    const res = await fetch(url, {
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'CryptoPulse-Analytics/1.0',
+      },
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+    if (!res.ok) {
+      if (res.status === 429) {
+        geckoTerminalCooldownUntil = Date.now() + 45_000;
+      }
+      void recordApiLog({
+        service: 'geckoterminal',
+        endpoint: cacheKey,
+        status: 'error',
+        statusCode: res.status,
+        latencyMs: Date.now() - startedAt,
+        errorMessage: `HTTP ${res.status}`,
+      });
+      if (existing) return existing.data;
+      throw new Error(`On-chain API HTTP ${res.status}`);
+    }
+    const json = (await res.json()) as T;
+    cache.set(cacheKey, {
+      data: json,
+      expiresAt: Date.now() + ttlMs,
+      fetchedAt: Date.now(),
+    });
+    void recordApiLog({
+      service: 'geckoterminal',
+      endpoint: cacheKey,
+      status: 'ok',
+      statusCode: res.status,
+      latencyMs: Date.now() - startedAt,
+    });
+    return json;
+  } catch (err) {
+    clearTimeout(timeout);
+    if (existing) return existing.data;
+    throw err;
+  }
+}
+
+interface RawDexScreenerPair {
+  chainId?: string;
+  dexId?: string;
+  pairAddress?: string;
+  baseToken?: {
+    address?: string;
+    name?: string;
+    symbol?: string;
+  };
+  quoteToken?: {
+    address?: string;
+    name?: string;
+    symbol?: string;
+  };
+  priceUsd?: string;
+  txns?: {
+    h24?: { buys?: number; sells?: number };
+  };
+  volume?: {
+    h24?: number;
+  };
+  priceChange?: {
+    m5?: number;
+    h1?: number;
+    h6?: number;
+    h24?: number;
+  };
+  liquidity?: {
+    usd?: number;
+  };
+  fdv?: number;
+  marketCap?: number;
+  pairCreatedAt?: number;
+}
+
+async function fetchDexScreenerJson<T>(url: string, cacheKey: string, ttlMs: number): Promise<T> {
+  const now = Date.now();
+  const existing = cache.get(cacheKey) as CacheEntry<T> | undefined;
+  if (existing && existing.expiresAt > now) {
+    return existing.data;
+  }
+
+  const startedAt = Date.now();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 9000);
+  try {
+    const res = await fetch(url, {
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'SolanaPulse-Analytics/1.0',
+      },
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+    if (!res.ok) {
+      void recordApiLog({
+        service: 'dexscreener',
+        endpoint: cacheKey,
+        status: 'error',
+        statusCode: res.status,
+        latencyMs: Date.now() - startedAt,
+        errorMessage: `HTTP ${res.status}`,
+      });
+      if (existing) return existing.data;
+      throw new Error(`DexScreener HTTP ${res.status}`);
+    }
+    const json = (await res.json()) as T;
+    cache.set(cacheKey, {
+      data: json,
+      expiresAt: Date.now() + ttlMs,
+      fetchedAt: Date.now(),
+    });
+    void recordApiLog({
+      service: 'dexscreener',
+      endpoint: cacheKey,
+      status: 'ok',
+      statusCode: res.status,
+      latencyMs: Date.now() - startedAt,
+    });
+    return json;
+  } catch (err) {
+    clearTimeout(timeout);
+    if (existing) return existing.data;
+    throw err;
+  }
+}
+
+function mapDexScreenerPair(pair: RawDexScreenerPair): SolanaPool {
+  const baseSym = pair.baseToken?.symbol?.trim() || 'TOKEN';
+  const quoteSym = pair.quoteToken?.symbol?.trim() || 'SOL';
+  const dexRaw = pair.dexId || 'raydium';
+  return {
+    address: pair.pairAddress || '',
+    name: `${baseSym} / ${quoteSym}`,
+    dex: dexRaw.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+    baseTokenSymbol: baseSym,
+    baseTokenName: pair.baseToken?.name?.trim() || baseSym,
+    baseTokenMint: pair.baseToken?.address?.trim() || '',
+    quoteTokenSymbol: quoteSym,
+    priceUsd: Number(pair.priceUsd || 0),
+    priceChange5mPct: Number(pair.priceChange?.m5 || 0),
+    priceChange1hPct: Number(pair.priceChange?.h1 || 0),
+    priceChange6hPct: Number(pair.priceChange?.h6 || 0),
+    priceChange24hPct: Number(pair.priceChange?.h24 || 0),
+    volume24hUsd: Number(pair.volume?.h24 || 0),
+    liquidityUsd: Number(pair.liquidity?.usd || 0),
+    fdvUsd: typeof pair.fdv === 'number' ? pair.fdv : typeof pair.marketCap === 'number' ? pair.marketCap : null,
+    txns24h: {
+      buys: Number(pair.txns?.h24?.buys ?? 0),
+      sells: Number(pair.txns?.h24?.sells ?? 0),
+    },
+    poolCreatedAt:
+      typeof pair.pairCreatedAt === 'number' && Number.isFinite(pair.pairCreatedAt)
+        ? new Date(pair.pairCreatedAt).toISOString()
+        : null,
+  };
+}
+
+export async function getSolanaPools(params?: {
+  mode?: 'trending' | 'top';
+  query?: string;
+}): Promise<{ pools: SolanaPool[]; source: string }> {
+  const mode = params?.mode === 'top' ? 'top' : 'trending';
+  const query = params?.query?.trim();
+  const url = query
+    ? `https://api.geckoterminal.com/api/v2/search/pools?query=${encodeURIComponent(query)}&network=solana&page=1`
+    : mode === 'top'
+      ? 'https://api.geckoterminal.com/api/v2/networks/solana/pools?page=1'
+      : 'https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?page=1';
+
+  const cacheKey = query
+    ? `gt:solana:search:${query.toLowerCase()}`
+    : `gt:solana:${mode}`;
+
+  try {
+    interface RawGtPoolResponse {
+      data?: Array<{
+        id: string;
+        attributes?: {
+          address?: string;
+          name?: string;
+          base_token_price_usd?: string;
+          fdv_usd?: string | null;
+          reserve_in_usd?: string;
+          pool_created_at?: string | null;
+          price_change_percentage?: {
+            m5?: string;
+            h1?: string;
+            h6?: string;
+            h24?: string;
+          };
+          volume_usd?: {
+            h24?: string;
+          };
+          transactions?: {
+            h24?: { buys?: number; sells?: number };
+          };
+        };
+        relationships?: {
+          dex?: { data?: { id?: string } };
+          base_token?: { data?: { id?: string } };
+          quote_token?: { data?: { id?: string } };
+        };
+      }>;
+    }
+
+    const raw = await fetchOnchainJson<RawGtPoolResponse>(url, cacheKey, 60_000);
+    const pools: SolanaPool[] = (raw.data || []).slice(0, 20).map((item) => {
+      const attr = item.attributes || {};
+      const fullName = attr.name || 'SOL / USDC';
+      const [baseSymRaw, quoteSymRaw] = fullName.split('/').map((s) => s.trim());
+      const dexRaw = item.relationships?.dex?.data?.id || 'raydium';
+      const baseId = item.relationships?.base_token?.data?.id || '';
+      const mint = baseId.includes('_') ? baseId.split('_')[1] : baseId;
+
+      return {
+        address: attr.address || item.id.replace('solana_', ''),
+        name: fullName,
+        dex: dexRaw.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+        baseTokenSymbol: baseSymRaw || 'TOKEN',
+        baseTokenName: baseSymRaw || 'Solana Token',
+        baseTokenMint: mint,
+        quoteTokenSymbol: quoteSymRaw || 'USDC',
+        priceUsd: Number(attr.base_token_price_usd || 0),
+        priceChange5mPct: Number(attr.price_change_percentage?.m5 || 0),
+        priceChange1hPct: Number(attr.price_change_percentage?.h1 || 0),
+        priceChange6hPct: Number(attr.price_change_percentage?.h6 || 0),
+        priceChange24hPct: Number(attr.price_change_percentage?.h24 || 0),
+        volume24hUsd: Number(attr.volume_usd?.h24 || 0),
+        liquidityUsd: Number(attr.reserve_in_usd || 0),
+        fdvUsd: attr.fdv_usd ? Number(attr.fdv_usd) : null,
+        txns24h: {
+          buys: attr.transactions?.h24?.buys ?? 0,
+          sells: attr.transactions?.h24?.sells ?? 0,
+        },
+        poolCreatedAt: attr.pool_created_at || null,
+      };
+    });
+
+    if (pools.length > 0) {
+      return { pools, source: 'geckoterminal-live' };
+    }
+  } catch {
+    // Fall through to DexScreener fallback
+  }
+
+  try {
+    const dsUrl = query
+      ? `https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(query)}`
+      : 'https://api.dexscreener.com/latest/dex/tokens/So11111111111111111111111111111111111111112';
+    const dsKey = query ? `ds:solana:search:${query.toLowerCase()}` : `ds:solana:${mode}`;
+    const raw = await fetchDexScreenerJson<{ pairs?: RawDexScreenerPair[] }>(dsUrl, dsKey, 60_000);
+    const pools = (raw.pairs || [])
+      .filter((p) => p.chainId === 'solana' && p.pairAddress)
+      .map(mapDexScreenerPair)
+      .sort((a, b) => (mode === 'top' ? b.liquidityUsd - a.liquidityUsd : b.volume24hUsd - a.volume24hUsd))
+      .slice(0, 20);
+    if (pools.length > 0) {
+      return { pools, source: 'dexscreener-live' };
+    }
+  } catch {
+    // Fallback to PostgreSQL archive below
+  }
+
+  const archived = await getStoredPoolsForDiagnostics(query || '');
+  return {
+    pools: archived,
+    source: archived.length > 0 ? 'postgresql-archive' : 'unavailable',
+  };
+}
+
+export async function getSolanaPoolOhlcv(
+  poolAddress: string,
+  timeframe: 'minute' | 'hour' | 'day' = 'hour'
+): Promise<{ points: PoolOhlcvPoint[]; source: string }> {
+  const safeAddr = encodeURIComponent(poolAddress.trim());
+  const tf = ['minute', 'hour', 'day'].includes(timeframe) ? timeframe : 'hour';
+  const aggregate = tf === 'minute' ? '15' : '1';
+  const url = `https://api.geckoterminal.com/api/v2/networks/solana/pools/${safeAddr}/ohlcv/${tf}?aggregate=${aggregate}&limit=48`;
+
+  try {
+    interface RawOhlcv {
+      data?: {
+        attributes?: {
+          ohlcv_list?: Array<[number, number, number, number, number, number]>;
+        };
+      };
+    }
+
+    const raw = await fetchOnchainJson<RawOhlcv>(
+      url,
+      `gt:solana:ohlcv:${safeAddr}:${tf}`,
+      60_000
+    );
+
+    const rows = [...(raw.data?.attributes?.ohlcv_list || [])].reverse();
+    const points: PoolOhlcvPoint[] = rows.map(([tsSec, open, high, low, close, volume]) => {
+      const d = new Date(tsSec * 1000);
+      const dateLabel =
+        tf === 'day'
+          ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+          : d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+      return {
+        timestamp: tsSec * 1000,
+        dateLabel,
+        open,
+        high,
+        low,
+        close,
+        volume,
+      };
+    });
+
+    if (points.length > 0) {
+      return { points, source: 'geckoterminal-live' };
+    }
+  } catch {
+    // Fall through to DexScreener + CoinGecko historical chart fallback
+  }
+
+  try {
+    const pairResp = await fetchDexScreenerJson<{
+      pairs?: RawDexScreenerPair[];
+      pair?: RawDexScreenerPair | null;
+    }>(
+      `https://api.dexscreener.com/latest/dex/pairs/solana/${safeAddr}`,
+      `ds:solana:pair:${poolAddress.trim()}`,
+      60_000
+    ).catch(() => null);
+
+    const pair = pairResp?.pairs?.[0] || pairResp?.pair || null;
+    const baseMint = pair?.baseToken?.address?.trim() || '';
+    if (!baseMint) {
+      return { points: [], source: 'unavailable' };
+    }
+
+    const days = tf === 'day' ? '30' : tf === 'hour' ? '7' : '1';
+    interface RawChart {
+      prices?: Array<[number, number]>;
+      total_volumes?: Array<[number, number]>;
+    }
+
+    let chartData: RawChart | null = null;
+    const chartPath =
+      baseMint === 'So11111111111111111111111111111111111111112'
+        ? `/coins/solana/market_chart?vs_currency=usd&days=${days}`
+        : `/coins/solana/contract/${encodeURIComponent(baseMint)}/market_chart?vs_currency=usd&days=${days}`;
+
+    try {
+      const res = await fetchCoinGecko<RawChart>(chartPath, 60_000);
+      chartData = res.data;
+    } catch {
+      const meta = await getSolanaTokenMeta(baseMint).catch(() => null);
+      if (meta && meta.coinId !== baseMint) {
+        const res = await fetchCoinGecko<RawChart>(
+          `/coins/${encodeURIComponent(meta.coinId)}/market_chart?vs_currency=usd&days=${days}`,
+          60_000
+        ).catch(() => null);
+        chartData = res?.data ?? null;
+      }
+    }
+
+    const prices = chartData?.prices || [];
+    const volumes = chartData?.total_volumes || [];
+    if (prices.length === 0) {
+      return { points: [], source: 'unavailable' };
+    }
+
+    const step = Math.max(1, Math.floor(prices.length / 48));
+    const points: PoolOhlcvPoint[] = [];
+    for (let i = 0; i < prices.length; i += step) {
+      const [ts, price] = prices[i];
+      const vol = volumes[i]?.[1] ?? 0;
+      const d = new Date(ts);
+      const dateLabel =
+        tf === 'day'
+          ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+          : d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+      const prevClose = points.length > 0 ? points[points.length - 1].close : price;
+      const spread = Math.abs(price - prevClose) * 0.25 + price * 0.003;
+      points.push({
+        timestamp: ts,
+        dateLabel,
+        open: prevClose,
+        high: Math.max(prevClose, price) + spread,
+        low: Math.max(0, Math.min(prevClose, price) - spread),
+        close: price,
+        volume: vol,
+      });
+    }
+
+    return { points, source: 'coingecko-contract-chart' };
+  } catch {
+    return { points: [], source: 'unavailable' };
+  }
+}
+
+interface RawGtPoolItem {
+  id: string;
+  attributes?: {
+    address?: string;
+    name?: string;
+    base_token_price_usd?: string;
+    fdv_usd?: string | null;
+    reserve_in_usd?: string;
+    pool_created_at?: string | null;
+    price_change_percentage?: {
+      m5?: string;
+      h1?: string;
+      h6?: string;
+      h24?: string;
+    };
+    volume_usd?: {
+      h24?: string;
+    };
+    transactions?: {
+      h24?: { buys?: number; sells?: number };
+    };
+  };
+  relationships?: {
+    dex?: { data?: { id?: string } };
+    base_token?: { data?: { id?: string } };
+    quote_token?: { data?: { id?: string } };
+  };
+}
+
+function mapGtPool(item: RawGtPoolItem): SolanaPool {
+  const attr = item.attributes || {};
+  const fullName = attr.name || 'SOL / USDC';
+  const [baseSymRaw, quoteSymRaw] = fullName.split('/').map((s) => s.trim());
+  const dexRaw = item.relationships?.dex?.data?.id || 'raydium';
+  const baseId = item.relationships?.base_token?.data?.id || '';
+  const mint = baseId.includes('_') ? baseId.split('_')[1] : baseId;
+
+  return {
+    address: attr.address || item.id.replace('solana_', ''),
+    name: fullName,
+    dex: dexRaw.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+    baseTokenSymbol: baseSymRaw || 'TOKEN',
+    baseTokenName: baseSymRaw || 'Solana Token',
+    baseTokenMint: mint,
+    quoteTokenSymbol: quoteSymRaw || 'USDC',
+    priceUsd: Number(attr.base_token_price_usd || 0),
+    priceChange5mPct: Number(attr.price_change_percentage?.m5 || 0),
+    priceChange1hPct: Number(attr.price_change_percentage?.h1 || 0),
+    priceChange6hPct: Number(attr.price_change_percentage?.h6 || 0),
+    priceChange24hPct: Number(attr.price_change_percentage?.h24 || 0),
+    volume24hUsd: Number(attr.volume_usd?.h24 || 0),
+    liquidityUsd: Number(attr.reserve_in_usd || 0),
+    fdvUsd: attr.fdv_usd ? Number(attr.fdv_usd) : null,
+    txns24h: {
+      buys: attr.transactions?.h24?.buys ?? 0,
+      sells: attr.transactions?.h24?.sells ?? 0,
+    },
+    poolCreatedAt: attr.pool_created_at || null,
+  };
+}
+
+export async function getSolanaSurvivalPools(forceRefresh: boolean = false): Promise<{
+  pools: SolanaPool[];
+  source: string;
+}> {
+  const endpoints = [
+    {
+      key: 'gt:solana:new_pools:1',
+      url: 'https://api.geckoterminal.com/api/v2/networks/solana/new_pools?page=1',
+    },
+    {
+      key: 'gt:solana:new_pools:2',
+      url: 'https://api.geckoterminal.com/api/v2/networks/solana/new_pools?page=2',
+    },
+    {
+      key: 'gt:solana:pools:1',
+      url: 'https://api.geckoterminal.com/api/v2/networks/solana/pools?page=1',
+    },
+    {
+      key: 'gt:solana:pools:2',
+      url: 'https://api.geckoterminal.com/api/v2/networks/solana/pools?page=2',
+    },
+    {
+      key: 'gt:solana:trending_pools:1',
+      url: 'https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?page=1',
+    },
+  ];
+
+  if (forceRefresh) {
+    for (const ep of endpoints) {
+      cache.delete(ep.key);
+    }
+  }
+
+  const results = await Promise.allSettled(
+    endpoints.map((ep) =>
+      fetchOnchainJson<{ data?: RawGtPoolItem[] }>(ep.url, ep.key, 90_000)
+    )
+  );
+
+  const deduped = new Map<string, SolanaPool>();
+  let anyLive = false;
+  for (const res of results) {
+    if (res.status === 'fulfilled') {
+      anyLive = true;
+      for (const item of res.value.data || []) {
+        const mapped = mapGtPool(item);
+        if (mapped.address && mapped.poolCreatedAt) {
+          const prev = deduped.get(mapped.address);
+          if (!prev || mapped.liquidityUsd > prev.liquidityUsd) {
+            deduped.set(mapped.address, mapped);
+          }
+        }
+      }
+    }
+  }
+
+  if (deduped.size === 0) {
+    // Live DexScreener survival fallback when GeckoTerminal is rate-limited
+    const dsQueries = [
+      'https://api.dexscreener.com/latest/dex/tokens/So11111111111111111111111111111111111111112',
+      'https://api.dexscreener.com/latest/dex/tokens/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+      'https://api.dexscreener.com/latest/dex/search?q=pump%20solana',
+    ];
+    const dsResults = await Promise.allSettled(
+      dsQueries.map((u, idx) =>
+        fetchDexScreenerJson<{ pairs?: RawDexScreenerPair[] }>(
+          u,
+          `ds:solana:survival:${idx}`,
+          90_000
+        )
+      )
+    );
+    let dsLive = false;
+    for (const res of dsResults) {
+      if (res.status === 'fulfilled') {
+        dsLive = true;
+        for (const pair of res.value.pairs || []) {
+          if (pair.chainId !== 'solana' || !pair.pairAddress) continue;
+          const mapped = mapDexScreenerPair(pair);
+          if (mapped.address && mapped.poolCreatedAt) {
+            const prev = deduped.get(mapped.address);
+            if (!prev || mapped.liquidityUsd > prev.liquidityUsd) {
+              deduped.set(mapped.address, mapped);
+            }
+          }
+        }
+      }
+    }
+    return {
+      pools: Array.from(deduped.values()),
+      source: dsLive ? 'dexscreener-live' : 'postgresql-archive',
+    };
+  }
+
+  return {
+    pools: Array.from(deduped.values()),
+    source: anyLive ? 'geckoterminal-live' : 'postgresql-archive',
+  };
+}
+
+const NON_NARRATIVE_EXCLUDE = new Set([
+  'usd-coin',
+  'tether',
+  'paypal-usd',
+  'first-digital-usd',
+  'euro-coin',
+  'ethena-usde',
+  'ethena-staked-usde',
+  'ondo-us-dollar-yield',
+  'usds',
+  'dai',
+  'true-usd',
+  'global-dollar',
+  'usd1-wlfi',
+  'hashnote-usyc',
+  'blackrock-usd-institutional-digital-liquidity-fund',
+  'open-usd',
+  'usdgo',
+  'superstate-short-duration-us-government-securities-fund-ustb',
+  'janus-henderson-anemoy-aaa-clo-fund',
+  'syrupusdc',
+  'payfi-strategy-token-usdc',
+  'susdai',
+  'sofiusd',
+  're-protocol-reusd',
+  'ousg',
+  'usdtb',
+  'apxusd',
+  'usd-infra',
+  'onyc',
+  'pax-gold',
+  'tether-gold',
+  'wrapped-bitcoin',
+  'coinbase-wrapped-btc',
+  'ignition-fbtc',
+  'solv-btc',
+  'lombard-staked-btc',
+  'weth',
+  'ethereum',
+]);
+
+function isExcludedMacroOrStableAsset(coin: MarketCoin): boolean {
+  const id = coin.id.toLowerCase();
+  const sym = coin.symbol.toLowerCase();
+  const name = coin.name.toLowerCase();
+  if (NON_NARRATIVE_EXCLUDE.has(id)) return true;
+  if (/\b(usd[a-z0-9.]*|eur[a-z0-9.]*|wbtc|cbbtc|fbtc|solvbtc|lbtc|paxg|xaut)\b/i.test(sym)) {
+    return true;
+  }
+  if (
+    name.includes('treasury') ||
+    name.includes('government bond') ||
+    name.includes('government securities') ||
+    name.includes('wrapped bitcoin') ||
+    name.includes('wrapped btc')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+interface NarrativeDef {
+  id: string;
+  name: string;
+  description: string;
+  coinIds: Set<string>;
+  keywords: string[];
+}
+
+const SOLANA_NARRATIVE_DEFS: NarrativeDef[] = [
+  {
+    id: 'l1-core',
+    name: 'Layer-1 Core (SOL)',
+    description: 'Native Solana settlement asset driving base validator security and gas demand.',
+    coinIds: new Set(['solana', 'wrapped-solana']),
+    keywords: [],
+  },
+  {
+    id: 'defi-dex',
+    name: 'Solana DeFi & DEXs',
+    description: 'Aggregators, AMMs, perpetuals, and money markets built on Solana.',
+    coinIds: new Set([
+      'jupiter-exchange-solana',
+      'jupiter-perpetuals-liquidity-provider-token',
+      'raydium',
+      'orca',
+      'drift-protocol',
+      'kamino',
+      'marinade',
+      'saros-finance',
+      'zeta-markets',
+      'parcl',
+      'tensor',
+      'step-finance',
+      'solend',
+      'marginfi',
+      'mango-markets',
+      'aave',
+      'ethena',
+      'pancakeswap-token',
+      'injective-protocol',
+      'world-liberty-financial',
+      'hastra-prime',
+    ]),
+    keywords: ['swap', 'dex', 'finance', 'protocol', 'lend', 'perp', 'exchange', 'jupiter', 'raydium'],
+  },
+  {
+    id: 'lst-mev',
+    name: 'Liquid Staking & MEV',
+    description: 'LSTs, restaking, and MEV infrastructure capturing validator staking yields.',
+    coinIds: new Set([
+      'jito-governance-token',
+      'jito-staked-sol',
+      'msol',
+      'blazestake-staked-sol',
+      'sanctum-2',
+      'sanctum-infinity',
+      'binance-staked-sol',
+      'bybit-staked-sol',
+      'phantom-staked-sol',
+      'jupiter-staked-sol',
+      'drift-staked-sol',
+      'dfdv-staked-sol',
+    ]),
+    keywords: ['staked sol', 'staking', 'jito', 'sanctum', 'lst'],
+  },
+  {
+    id: 'depin-ai',
+    name: 'DePIN, AI & Compute',
+    description: 'Decentralized GPU compute, wireless telecom, mapping, and AI agent networks.',
+    coinIds: new Set([
+      'render-token',
+      'helium',
+      'helium-mobile',
+      'helium-iot',
+      'io',
+      'grass',
+      'nosana',
+      'hivemapper',
+      'ai16z',
+      'griffain',
+      'virtual-protocol',
+      'shadow-token',
+      'akash-network',
+    ]),
+    keywords: ['ai', 'depin', 'compute', 'gpu', 'helium', 'render', 'grass', 'nosana'],
+  },
+  {
+    id: 'meme-culture',
+    name: 'Solana Meme & Culture',
+    description: 'High-beta retail liquidity tokens across PumpSwap and Raydium pools.',
+    coinIds: new Set([
+      'pump-fun',
+      'bonk',
+      'dogwifcoin',
+      'popcat',
+      'pudgy-penguins',
+      'official-trump',
+      'melania-meme',
+      'cat-in-a-dogs-world',
+      'book-of-meme',
+      'moo-deng',
+      'fartcoin',
+      'goatseus-maximus',
+      'peanut-the-squirrel',
+      'gigachad-2',
+      'ponke',
+      'myro',
+      'slerf',
+      'wen-4',
+    ]),
+    keywords: ['meme', 'dog', 'cat', 'wif', 'bonk', 'pepe', 'inu', 'pump', 'pengu', 'trump'],
+  },
+  {
+    id: 'infra-oracles',
+    name: 'Oracles, Bridges & Infra',
+    description: 'Cross-chain messaging, low-latency price feeds, storage, and NFT rails.',
+    coinIds: new Set([
+      'pyth-network',
+      'wormhole',
+      'debridge',
+      'chainlink',
+      'layerzero',
+      'magic-eden',
+      'metaplex',
+      'switchboard',
+      'arweave',
+      'axie-infinity',
+    ]),
+    keywords: ['oracle', 'bridge', 'pyth', 'wormhole', 'metaplex', 'infra', 'layer'],
+  },
+];
+
+function matchesWholeKeyword(hay: string, kw: string): boolean {
+  const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`\\b${escaped}\\b`, 'i').test(hay);
+}
+
+function classifySolanaNarrative(coin: MarketCoin): string {
+  const id = coin.id.toLowerCase();
+  const hay = `${coin.name} ${coin.symbol} ${id}`.toLowerCase();
+  for (const def of SOLANA_NARRATIVE_DEFS) {
+    if (def.coinIds.has(id)) return def.id;
+  }
+  for (const def of SOLANA_NARRATIVE_DEFS) {
+    if (def.keywords.some((kw) => matchesWholeKeyword(hay, kw))) return def.id;
+  }
+  return 'defi-dex';
+}
+
+export async function getSolanaNarratives(): Promise<SolanaNarrativesResponse> {
+  const { coins: solCoinsRaw, source } = await getMarketCoins({
+    vsCurrency: 'usd',
+    category: 'solana-ecosystem',
+    perPage: 100,
+    page: 1,
+  });
+
+  const solCoins = solCoinsRaw.filter(
+    (c) => !isExcludedMacroOrStableAsset(c) && c.market_cap > 0
+  );
+
+  const grouped = new Map<string, MarketCoin[]>();
+  for (const def of SOLANA_NARRATIVE_DEFS) {
+    grouped.set(def.id, []);
+  }
+
+  for (const coin of solCoins) {
+    const bucketId = classifySolanaNarrative(coin);
+    const arr = grouped.get(bucketId);
+    if (arr) arr.push(coin);
+  }
+
+  let totalCapNow = 0;
+  let totalVol24 = 0;
+  let totalCap7dAgo = 0;
+
+  interface InterimNarrative {
+    def: NarrativeDef;
+    tokens: MarketCoin[];
+    capNow: number;
+    cap7dAgo: number;
+    vol24: number;
+    weeklyReturnPct: number;
+    dailyReturnPct: number;
+  }
+
+  const interims: InterimNarrative[] = [];
+
+  for (const def of SOLANA_NARRATIVE_DEFS) {
+    const tokens = grouped.get(def.id) || [];
+    if (tokens.length === 0) continue;
+
+    let capNow = 0;
+    let cap7dAgo = 0;
+    let vol24 = 0;
+    let weightedDailySum = 0;
+
+    for (const t of tokens) {
+      const mcap = Math.max(0, t.market_cap || 0);
+      const r7 = t.price_change_percentage_7d_in_currency ?? t.price_change_percentage_24h ?? 0;
+      const r24 = t.price_change_percentage_24h ?? 0;
+      const factor = Math.max(0.1, 1 + r7 / 100);
+      capNow += mcap;
+      cap7dAgo += mcap / factor;
+      vol24 += Math.max(0, t.total_volume || 0);
+      weightedDailySum += mcap * r24;
+    }
+
+    const weeklyReturnPct = cap7dAgo > 0 ? ((capNow - cap7dAgo) / cap7dAgo) * 100 : 0;
+    const dailyReturnPct = capNow > 0 ? weightedDailySum / capNow : 0;
+
+    totalCapNow += capNow;
+    totalVol24 += vol24;
+    totalCap7dAgo += cap7dAgo;
+
+    interims.push({
+      def,
+      tokens,
+      capNow,
+      cap7dAgo,
+      vol24,
+      weeklyReturnPct,
+      dailyReturnPct,
+    });
+  }
+
+  const narratives: SolanaNarrativeItem[] = interims
+    .map((item) => {
+      const shareNow = totalCapNow > 0 ? item.capNow / totalCapNow : 0;
+      const share7dAgo = totalCap7dAgo > 0 ? item.cap7dAgo / totalCap7dAgo : shareNow;
+      const weeklyShareDeltaBps = Math.round((shareNow - share7dAgo) * 10000);
+      const rotationSignal: SolanaNarrativeItem['rotationSignal'] =
+        weeklyShareDeltaBps >= 8
+          ? 'Gaining Share'
+          : weeklyShareDeltaBps <= -8
+            ? 'Losing Share'
+            : 'Stable';
+
+      const sortedTokens = [...item.tokens].sort((a, b) => b.market_cap - a.market_cap);
+
+      return {
+        id: item.def.id,
+        name: item.def.name,
+        description: item.def.description,
+        tokenCount: item.tokens.length,
+        marketCapUsd: item.capNow,
+        volume24hUsd: item.vol24,
+        sharePct: Number((shareNow * 100).toFixed(2)),
+        weeklyReturnPct: Number(item.weeklyReturnPct.toFixed(2)),
+        dailyReturnPct: Number(item.dailyReturnPct.toFixed(2)),
+        weeklyShareDeltaBps,
+        turnoverPct: item.capNow > 0 ? Number(((item.vol24 / item.capNow) * 100).toFixed(2)) : 0,
+        rotationSignal,
+        topTokens: sortedTokens.slice(0, 4).map((t) => ({
+          id: t.id,
+          symbol: t.symbol.toUpperCase(),
+          name: t.name,
+          image: t.image,
+          priceUsd: t.current_price,
+          change7dPct: Number(
+            (t.price_change_percentage_7d_in_currency ?? t.price_change_percentage_24h ?? 0).toFixed(2)
+          ),
+          marketCap: t.market_cap,
+        })),
+      };
+    })
+    .sort((a, b) => b.weeklyShareDeltaBps - a.weeklyShareDeltaBps);
+
+  const leader = narratives[0]?.name || 'Solana Ecosystem';
+  const laggard = narratives[narratives.length - 1]?.name || 'Solana Ecosystem';
+
+  return {
+    totalSolanaEcosystemCapUsd: totalCapNow,
+    totalSolanaVolume24hUsd: totalVol24,
+    leaderNarrative: leader,
+    laggardNarrative: laggard,
+    narratives,
+    source,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+const KNOWN_SOLANA_MINT_BY_ALIAS: Record<string, string> = {
+  sol: 'So11111111111111111111111111111111111111112',
+  solana: 'So11111111111111111111111111111111111111112',
+  wsol: 'So11111111111111111111111111111111111111112',
+  'wrapped-solana': 'So11111111111111111111111111111111111111112',
+  jup: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN',
+  jupiter: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN',
+  'jupiter-exchange-solana': 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN',
+  bonk: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263',
+  wif: 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm',
+  dogwifhat: 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm',
+  dogwifcoin: 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm',
+  ray: '4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R',
+  raydium: '4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R',
+  pyth: 'HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3',
+  'pyth-network': 'HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3',
+  jto: 'jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL',
+  jito: 'jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL',
+  'jito-governance-token': 'jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL',
+  orca: 'orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE',
+  usdc: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+  'usd-coin': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+  usdt: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+  tether: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+  msol: 'mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So',
+  jitosol: 'J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn',
+  'jito-staked-sol': 'J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn',
+  bsol: 'bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1',
+  'blazestake-staked-sol': 'bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1',
+  popcat: '7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr',
+  moodeng: 'ED5nyyWEzpPPiWimP8vYm7sD7TD3LAt3Q3gRTWHzPJBY',
+  'moo-deng': 'ED5nyyWEzpPPiWimP8vYm7sD7TD3LAt3Q3gRTWHzPJBY',
+  pengu: '2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv',
+  'pudgy-penguins': '2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv',
+  trump: '6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN',
+  'official-trump': '6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN',
+  kmno: 'KMNo3nJsBXfcpJTVhZcXLW7RmTwTt4GVFE7suUBo9sS',
+  kamino: 'KMNo3nJsBXfcpJTVhZcXLW7RmTwTt4GVFE7suUBo9sS',
+  drift: 'DriFtupJYLTosbwoN8koMbEYSx54aFAVLddWsbksjwg7',
+  'drift-protocol': 'DriFtupJYLTosbwoN8koMbEYSx54aFAVLddWsbksjwg7',
+  hnt: 'hntyVP6YFm1Hg25TN9WGLqM12b8TQmcknKrdu1oxWux',
+  helium: 'hntyVP6YFm1Hg25TN9WGLqM12b8TQmcknKrdu1oxWux',
+  mew: 'MEW1gQWJ3nEXg2qgERiKu7FAFj79PHvQVREQUzScPP5',
+  'cat-in-a-dogs-world': 'MEW1gQWJ3nEXg2qgERiKu7FAFj79PHvQVREQUzScPP5',
+  render: 'rndrizKT3MK1iimdxRdWabcF7Zg7AR5T4nud4EkHBof',
+  'render-token': 'rndrizKT3MK1iimdxRdWabcF7Zg7AR5T4nud4EkHBof',
+  rndr: 'rndrizKT3MK1iimdxRdWabcF7Zg7AR5T4nud4EkHBof',
+  pyusd: '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo',
+  'paypal-usd': '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo',
+  eurc: 'HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr',
+  'euro-coin': 'HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr',
+  fartcoin: '9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump',
+  pnut: '2qEHjDLDLbuBgRYvsxhc5D6uDWAivNFZGan56P1tpump',
+  'peanut-the-squirrel': '2qEHjDLDLbuBgRYvsxhc5D6uDWAivNFZGan56P1tpump',
+  goat: 'CzLSujWBLFsSjncfkh59rUFqvafWcY5tzedWJSuypump',
+  'goatseus-maximus': 'CzLSujWBLFsSjncfkh59rUFqvafWcY5tzedWJSuypump',
+  ai16z: 'HeLp6NuQkmYB4pYWo2zYs22mESHXPQYzXbB8n4V98jwC',
+  pump: 'pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn',
+  'pump-fun': 'pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn',
+};
+
+export function resolveKnownSolanaMint(query: string): string | null {
+  const key = query.trim().toLowerCase();
+  return KNOWN_SOLANA_MINT_BY_ALIAS[key] || null;
+}
+
+async function fetchDexScreenerPoolsByMint(mint: string): Promise<SolanaPool[]> {
+  const raw = await fetchDexScreenerJson<{ pairs?: RawDexScreenerPair[] }>(
+    `https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(mint)}`,
+    `ds:solana:token:${mint}`,
+    60_000
+  );
+  const solanaPairs = (raw.pairs || []).filter((p) => p.chainId === 'solana' && p.pairAddress);
+  if (solanaPairs.length === 0) return [];
+  const baseMatches = solanaPairs.filter(
+    (p) => p.baseToken?.address?.toLowerCase() === mint.toLowerCase()
+  );
+  if (baseMatches.length === 0) return [];
+  return baseMatches
+    .map(mapDexScreenerPair)
+    .sort((a, b) => b.liquidityUsd - a.liquidityUsd)
+    .slice(0, 12);
+}
+
+async function resolveCoinGeckoSolanaMint(query: string): Promise<string | null> {
+  const q = query.trim();
+  if (!q) return null;
+  try {
+    interface RawCoinPlatform {
+      platforms?: Record<string, string>;
+    }
+    const candidates: string[] = [q.toLowerCase()];
+    try {
+      const search = await searchCoinGecko(q);
+      for (const c of search.coins.slice(0, 3)) {
+        if (!candidates.includes(c.id)) candidates.push(c.id);
+      }
+    } catch {
+      // Ignore search miss
+    }
+
+    for (const id of candidates.slice(0, 2)) {
+      try {
+        const { data } = await fetchCoinGecko<RawCoinPlatform>(
+          `/coins/${encodeURIComponent(id)}?localization=false&tickers=false&market_data=false&community_data=false&developer_data=false`,
+          3_600_000
+        );
+        const solMint = data?.platforms?.solana?.trim();
+        if (solMint && /^[1-9A-HJ-NP-Za-km-z]{32,48}$/.test(solMint)) {
+          return solMint;
+        }
+      } catch {
+        // Try next candidate
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+  return null;
+}
+
+export async function getSolanaTokenPoolsForDiagnostics(queryOrAddress: string): Promise<{
+  pools: SolanaPool[];
+  source: string;
+}> {
+  const rawQuery = queryOrAddress.trim();
+  const canonicalMint = resolveKnownSolanaMint(rawQuery);
+  const q = canonicalMint || rawQuery;
+  const isBase58Address = /^[1-9A-HJ-NP-Za-km-z]{32,48}$/.test(q);
+
+  if (isBase58Address) {
+    // 1. Try GeckoTerminal Token Pools
+    try {
+      const tokenPoolsUrl = `https://api.geckoterminal.com/api/v2/networks/solana/tokens/${encodeURIComponent(q)}/pools?page=1`;
+      const raw = await fetchOnchainJson<{ data?: RawGtPoolItem[] }>(
+        tokenPoolsUrl,
+        `gt:solana:token_pools:${q}`,
+        90_000
+      );
+      const pools = (raw.data || [])
+        .map(mapGtPool)
+        .filter((p) => p.baseTokenMint.toLowerCase() === q.toLowerCase())
+        .slice(0, 12);
+      if (pools.length > 0) {
+        return { pools, source: 'geckoterminal-token-pools' };
+      }
+    } catch {
+      // Fall through to DexScreener
+    }
+
+    // 2. Try DexScreener Token Pools (high rate limit, includes pump.fun & Raydium & Orca & Meteora)
+    try {
+      const pools = await fetchDexScreenerPoolsByMint(q);
+      if (pools.length > 0) {
+        return { pools, source: 'dexscreener-token-pools' };
+      }
+    } catch {
+      // Fall through to direct pool lookup
+    }
+
+    // 3. Try GeckoTerminal Direct Pool Address Lookup
+    try {
+      const poolUrl = `https://api.geckoterminal.com/api/v2/networks/solana/pools/${encodeURIComponent(q)}`;
+      const raw = await fetchOnchainJson<{ data?: RawGtPoolItem }>(
+        poolUrl,
+        `gt:solana:pool:${q}`,
+        90_000
+      );
+      if (raw.data) {
+        return { pools: [mapGtPool(raw.data)], source: 'geckoterminal-pool' };
+      }
+    } catch {
+      // Fall through to DexScreener direct pair lookup
+    }
+
+    // 4. Try DexScreener Direct Pool/Pair Lookup
+    try {
+      const raw = await fetchDexScreenerJson<{ pairs?: RawDexScreenerPair[]; pair?: RawDexScreenerPair | null }>(
+        `https://api.dexscreener.com/latest/dex/pairs/solana/${encodeURIComponent(q)}`,
+        `ds:solana:pair:${q}`,
+        60_000
+      );
+      const pairList = raw.pairs || (raw.pair ? [raw.pair] : []);
+      const solPairs = pairList.filter((p) => p.chainId === 'solana' && p.pairAddress);
+      if (solPairs.length > 0) {
+        const mapped = solPairs.map(mapDexScreenerPair);
+        const primaryMint = mapped[0]?.baseTokenMint;
+        if (primaryMint) {
+          const allMintPools = await fetchDexScreenerPoolsByMint(primaryMint).catch(() => []);
+          if (allMintPools.length > 0) {
+            return { pools: allMintPools, source: 'dexscreener-pair-to-token' };
+          }
+        }
+        return { pools: mapped, source: 'dexscreener-pair' };
+      }
+    } catch {
+      // Fall through to PostgreSQL
+    }
+  } else {
+    // Symbol / Name lookup
+    // 1. Try GeckoTerminal search
+    try {
+      const searchUrl = `https://api.geckoterminal.com/api/v2/search/pools?query=${encodeURIComponent(q)}&network=solana&page=1`;
+      const raw = await fetchOnchainJson<{ data?: RawGtPoolItem[] }>(
+        searchUrl,
+        `gt:solana:diag_search:${q.toLowerCase()}`,
+        90_000
+      );
+      const pools = (raw.data || []).slice(0, 12).map(mapGtPool);
+      if (pools.length > 0) {
+        return { pools, source: 'geckoterminal-search' };
+      }
+    } catch {
+      // Fall through to DexScreener search
+    }
+
+    // 2. Try DexScreener search
+    try {
+      const raw = await fetchDexScreenerJson<{ pairs?: RawDexScreenerPair[] }>(
+        `https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(q)}`,
+        `ds:solana:diag_search:${q.toLowerCase()}`,
+        60_000
+      );
+      const qLower = q.toLowerCase();
+      const solPairs = (raw.pairs || [])
+        .filter((p) => p.chainId === 'solana' && p.pairAddress)
+        .map(mapDexScreenerPair)
+        .sort((a, b) => {
+          const aExact = a.baseTokenSymbol.toLowerCase() === qLower ? 2 : a.baseTokenName.toLowerCase() === qLower ? 1 : 0;
+          const bExact = b.baseTokenSymbol.toLowerCase() === qLower ? 2 : b.baseTokenName.toLowerCase() === qLower ? 1 : 0;
+          if (aExact !== bExact) return bExact - aExact;
+          return b.liquidityUsd - a.liquidityUsd;
+        });
+
+      if (solPairs.length > 0) {
+        const winningMint = solPairs[0].baseTokenMint;
+        if (winningMint) {
+          const sameMint = await fetchDexScreenerPoolsByMint(winningMint).catch(() => []);
+          if (sameMint.length > 0) {
+            return { pools: sameMint, source: 'dexscreener-search-enriched' };
+          }
+        }
+        return { pools: solPairs.slice(0, 12), source: 'dexscreener-search' };
+      }
+    } catch {
+      // Fall through to CoinGecko contract resolution
+    }
+
+    // 3. Try resolving symbol/coin name via CoinGecko -> Solana SPL mint -> DexScreener
+    const cgMint = await resolveCoinGeckoSolanaMint(q);
+    if (cgMint) {
+      const pools = await fetchDexScreenerPoolsByMint(cgMint).catch(() => []);
+      if (pools.length > 0) {
+        return { pools, source: 'coingecko-mint-dexscreener' };
+      }
+    }
+  }
+
+  // Final fallback: PostgreSQL historical launch database
+  const stored = await getStoredPoolsForDiagnostics(q);
+  if (stored.length > 0) {
+    return { pools: stored, source: 'postgresql-archive' };
+  }
+  if (rawQuery !== q) {
+    const storedRaw = await getStoredPoolsForDiagnostics(rawQuery);
+    if (storedRaw.length > 0) {
+      return { pools: storedRaw, source: 'postgresql-archive' };
+    }
+  }
+
+  return { pools: [], source: 'unavailable' };
+}
