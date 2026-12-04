@@ -32,7 +32,8 @@ import {
   inspectSolanaTokenOnChain,
   isValidSolanaAddress,
 } from './server/solana.ts';
-import { db } from './src/db/index.ts';
+import { ensureDatabaseSchema } from './src/db/bootstrap.ts';
+import { db, getDatabaseProvider } from './src/db/index.ts';
 import {
   countMarketReports,
   deleteMarketReport,
@@ -315,6 +316,10 @@ async function startServer(): Promise<void> {
         return;
       }
     }
+    if (req.path !== '/health') {
+      void ensureDatabaseSchema().then(() => next()).catch(() => next());
+      return;
+    }
     next();
   });
 
@@ -325,7 +330,7 @@ async function startServer(): Promise<void> {
     res.json({
       status: 'ok',
       service: 'cryptopulse-api',
-      database: 'postgresql',
+      database: getDatabaseProvider(),
       timestamp: new Date().toISOString(),
       hasCoinGeckoKey: Boolean(process.env.COINGECKO_API_KEY),
     });
@@ -956,6 +961,7 @@ async function startServer(): Promise<void> {
     forceRegenerate: boolean = false,
     language: string = 'English'
   ): Promise<AiMarketReport | null> {
+    await ensureDatabaseSchema();
     const todayDate = new Date().toISOString().slice(0, 10);
     if (!forceRegenerate) {
       const existing = await getDailyMarketReport(todayDate);
@@ -2145,6 +2151,10 @@ async function startServer(): Promise<void> {
       err instanceof Error ? err.message : 'An unexpected server error occurred.';
     console.error('[CryptoPulse API Error]', err);
     res.status(status).json({ error: IS_PROD && status >= 500 ? 'Internal server error' : message });
+  });
+
+  app.use('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API route not found.' });
   });
 
   // ---------------------------------------------------------------------------

@@ -1,0 +1,259 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated CryptoPulse user profile and workspace preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "firstName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "lastName": { "type": "string", "maxLength": 60 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "defaultCurrency": { "type": "string", "enum": ["usd", "eur", "btc"] },
+        "defaultLanguage": { "type": "string", "maxLength": 30 },
+        "xHandle": { "type": "string", "maxLength": 100 },
+        "githubUrl": { "type": "string", "maxLength": 200 },
+        "superteamUrl": { "type": "string", "maxLength": 200 },
+        "bio": { "type": "string", "maxLength": 400 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "notificationsEnabled": { "type": "boolean" },
+        "soundEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "email",
+        "firstName",
+        "lastName",
+        "phone",
+        "defaultCurrency",
+        "defaultLanguage",
+        "xHandle",
+        "githubUrl",
+        "superteamUrl",
+        "bio",
+        "avatarUrl",
+        "notificationsEnabled",
+        "soundEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WatchlistItem": {
+      "title": "WatchlistItem",
+      "description": "Tracked cryptocurrency in a user's watchlist.",
+      "type": "object",
+      "properties": {
+        "userUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "coinId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-z0-9][a-z0-9-]{0,79}$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userUid", "coinId", "createdAt"]
+    },
+    "PriceAlert": {
+      "title": "PriceAlert",
+      "description": "Real-time cryptocurrency price alert rule.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "userUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "coinId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "symbol": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetPrice": { "type": "number" },
+        "currency": { "type": "string", "enum": ["usd", "eur", "btc"] },
+        "condition": { "type": "string", "enum": ["ABOVE", "BELOW"] },
+        "frequency": { "type": "string", "enum": ["ONE_TIME", "REPEAT"] },
+        "isActive": { "type": "boolean" },
+        "triggeredCount": { "type": "integer" },
+        "lastTriggeredAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userUid",
+        "coinId",
+        "symbol",
+        "name",
+        "targetPrice",
+        "currency",
+        "condition",
+        "frequency",
+        "isActive",
+        "triggeredCount",
+        "createdAt"
+      ]
+    },
+    "TriggeredNotification": {
+      "title": "TriggeredNotification",
+      "description": "Triggered price alert notification entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "userUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "alertId": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "coinId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "symbol": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "priceAtTrigger": { "type": "number" },
+        "targetPrice": { "type": "number" },
+        "currency": { "type": "string", "enum": ["usd", "eur", "btc"] },
+        "condition": { "type": "string", "enum": ["ABOVE", "BELOW"] },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userUid",
+        "alertId",
+        "coinId",
+        "symbol",
+        "message",
+        "priceAtTrigger",
+        "targetPrice",
+        "currency",
+        "condition",
+        "isRead",
+        "createdAt"
+      ]
+    },
+    "PortfolioAsset": {
+      "title": "PortfolioAsset",
+      "description": "Tracked portfolio holding for a user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "userUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "coinId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "symbol": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "quantity": { "type": "number" },
+        "averageBuyPrice": { "type": "number" },
+        "addedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userUid",
+        "coinId",
+        "symbol",
+        "name",
+        "quantity",
+        "averageBuyPrice",
+        "addedAt",
+        "updatedAt"
+      ]
+    },
+    "PortfolioActivity": {
+      "title": "PortfolioActivity",
+      "description": "Immutable portfolio buy/sell activity log entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "userUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["BUY", "RECEIVE", "SELL", "ALERT"] },
+        "coinId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "symbol": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "amount": { "type": "number" },
+        "priceUsd": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userUid", "type", "coinId", "symbol", "amount", "priceUsd", "createdAt"]
+    },
+    "SolanaWallet": {
+      "title": "SolanaWallet",
+      "description": "Connected or watch-only Solana mainnet wallet.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "userUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "address": { "type": "string", "minLength": 32, "maxLength": 50 },
+        "provider": { "type": "string", "enum": ["Phantom", "Solflare", "Backpack", "WatchOnly"] },
+        "network": { "type": "string", "enum": ["mainnet-beta"] },
+        "connectedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userUid", "label", "address", "provider", "network", "connectedAt", "updatedAt"]
+    },
+    "MarketReport": {
+      "title": "MarketReport",
+      "description": "Saved Gemini AI market intelligence report.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "userUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "period": { "type": "string", "enum": ["24h", "7d", "30d"] },
+        "focus": { "type": "string", "enum": ["global", "solana", "trending", "watchlist"] },
+        "reportDate": { "type": "string", "maxLength": 20 },
+        "marketRegime": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "structuredContent": { "type": "object" },
+        "metrics": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userUid",
+        "title",
+        "period",
+        "focus",
+        "marketRegime",
+        "summary",
+        "structuredContent",
+        "metrics",
+        "createdAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Admin role marker document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["uid"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and workspace preferences."
+    },
+    "/users/{userId}/watchlist/{coinId}": {
+      "schema": { "$ref": "#/entities/WatchlistItem" },
+      "description": "User's favorite cryptocurrencies."
+    },
+    "/users/{userId}/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/PriceAlert" },
+      "description": "User's configured price alert rules."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/TriggeredNotification" },
+      "description": "Triggered price alert notifications."
+    },
+    "/users/{userId}/portfolio_assets/{assetId}": {
+      "schema": { "$ref": "#/entities/PortfolioAsset" },
+      "description": "User's portfolio asset positions."
+    },
+    "/users/{userId}/portfolio_activities/{activityId}": {
+      "schema": { "$ref": "#/entities/PortfolioActivity" },
+      "description": "Immutable buy/sell portfolio transaction history."
+    },
+    "/users/{userId}/wallets/{walletId}": {
+      "schema": { "$ref": "#/entities/SolanaWallet" },
+      "description": "User's connected Solana wallets."
+    },
+    "/users/{userId}/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/MarketReport" },
+      "description": "User's saved AI market intelligence reports."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Administrator access control list."
+    }
+  }
+}

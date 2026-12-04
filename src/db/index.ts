@@ -23,12 +23,60 @@ function isTransientConnectionError(err: unknown): boolean {
   );
 }
 
+function resolveRawConnectionString(): string | undefined {
+  return process.env.DATABASE_URL?.trim() || process.env.SUPABASE_DB_URL?.trim() || undefined;
+}
+
+export function isSupabaseConnectionString(connectionString?: string): boolean {
+  return Boolean(connectionString && /supabase\.(?:co|com)/i.test(connectionString));
+}
+
+export function isRenderExternalConnectionString(connectionString?: string): boolean {
+  return Boolean(connectionString && /\.postgres\.render\.com/i.test(connectionString));
+}
+
+export function hasDatabaseConfig(): boolean {
+  return Boolean(resolveRawConnectionString() || process.env.SQL_HOST?.trim());
+}
+
+export function getDatabaseProvider(): 'supabase' | 'postgresql' {
+  const conn = resolveRawConnectionString();
+  return isSupabaseConnectionString(conn) ? 'supabase' : 'postgresql';
+}
+
+function stripSslModeParam(connectionString: string): string {
+  try {
+    const parsed = new URL(connectionString);
+    parsed.searchParams.delete('sslmode');
+    return parsed.toString();
+  } catch {
+    return connectionString;
+  }
+}
+
 export const createPool = () => {
   if (!global._postgresPool) {
-    const connectionString = process.env.DATABASE_URL?.trim();
+    const rawConnectionString = resolveRawConnectionString();
+    const isSupabase = isSupabaseConnectionString(rawConnectionString);
+    const isRenderExternal = isRenderExternalConnectionString(rawConnectionString);
+    const explicitSslDisabled = process.env.SQL_SSL === 'false';
     const useSsl =
-      process.env.SQL_SSL === 'true' ||
-      Boolean(connectionString && /sslmode=(?:require|verify-full|verify-ca)/i.test(connectionString));
+      !explicitSslDisabled &&
+      (process.env.SQL_SSL === 'true' ||
+        isSupabase ||
+        isRenderExternal ||
+        Boolean(
+          rawConnectionString && /sslmode=(?:require|verify-full|verify-ca)/i.test(rawConnectionString)
+        ));
+
+    const rejectUnauthorized = process.env.SQL_SSL_REJECT_UNAUTHORIZED
+      ? process.env.SQL_SSL_REJECT_UNAUTHORIZED !== 'false'
+      : !(isSupabase || isRenderExternal);
+
+    const connectionString =
+      rawConnectionString && useSsl && !rejectUnauthorized
+        ? stripSslModeParam(rawConnectionString)
+        : rawConnectionString;
 
     const pool = new Pool({
       ...(connectionString
@@ -43,12 +91,12 @@ export const createPool = () => {
       ...(useSsl
         ? {
             ssl: {
-              rejectUnauthorized: process.env.SQL_SSL_REJECT_UNAUTHORIZED !== 'false',
+              rejectUnauthorized,
             },
           }
         : {}),
       max: 10,
-      idleTimeoutMillis: 4000,
+      idleTimeoutMillis: isSupabase ? 10000 : 4000,
       connectionTimeoutMillis: 20000,
       keepAlive: true,
       keepAliveInitialDelayMillis: 5000,
