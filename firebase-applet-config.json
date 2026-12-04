@@ -3,6 +3,7 @@
   "appId": "1:797075754944:web:17ef4de3ae3557856d8225",
   "apiKey": "AIzaSyBsS91HHo8WzlDummGC7KJzWLTaOjlQOzo",
   "authDomain": "nifty-signer-14cnq.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-cryptopulse-c8df0993-a914-477e-8c82-01779ffdfbb0",
   "storageBucket": "nifty-signer-14cnq.firebasestorage.app",
   "messagingSenderId": "797075754944",
   "measurementId": "",

@@ -81,12 +81,14 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
   // Live CoinGecko conversion ratio from USD -> active display currency
   const usdToDisplayRate = useMemo(() => {
     if (currency === 'usd') return 1;
-    const btcDisplay = coinMap.get('bitcoin')?.current_price;
-    const btcUsd = usdPrices['bitcoin'];
-    if (btcDisplay && btcUsd && btcUsd > 0) {
-      return btcDisplay / btcUsd;
+    for (const refId of ['bitcoin', 'solana', 'ethereum']) {
+      const refDisplay = coinMap.get(refId)?.current_price;
+      const refUsd = usdPrices[refId];
+      if (refDisplay && refUsd && refUsd > 0) {
+        return refDisplay / refUsd;
+      }
     }
-    return currency === 'eur' ? 0.92 : 1 / 60000;
+    return 0;
   }, [currency, coinMap, usdPrices]);
 
   const enrichedAssets = useMemo(() => {
@@ -189,7 +191,11 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
     const qty = parseFloat(qtyInput);
     const defaultUsdPrice =
       usdPrices[selectedCoinId] ??
-      (currency === 'usd' ? coin.current_price : coin.current_price / usdToDisplayRate);
+      (currency === 'usd'
+        ? coin.current_price
+        : usdToDisplayRate > 0
+          ? coin.current_price / usdToDisplayRate
+          : 0);
     const enteredPrice = buyPriceInput ? parseFloat(buyPriceInput) : defaultUsdPrice;
     if (!qty || qty <= 0 || Number.isNaN(enteredPrice) || enteredPrice < 0) return;
 

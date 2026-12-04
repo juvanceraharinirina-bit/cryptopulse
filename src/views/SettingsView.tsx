@@ -60,6 +60,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   async function handleSaveAll(e: React.FormEvent): Promise<void> {
     e.preventDefault();
+    if (!profile.isAuthenticated) {
+      onOpenAuthModal();
+      return;
+    }
     setSaving(true);
     setSavedMsg('');
     try {
@@ -94,12 +98,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           >
           <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-slate-100 dark:border-slate-800/80">
             <div className="flex items-center gap-4">
-              <img
-                src={profile.avatarUrl}
-                alt={`${profile.firstName} ${profile.lastName}`}
-                referrerPolicy="no-referrer"
-                className="w-16 h-16 rounded-full object-cover border border-slate-200 dark:border-slate-700 bg-slate-800"
-              />
+              {profile.avatarUrl ? (
+                <img
+                  src={profile.avatarUrl}
+                  alt={`${profile.firstName} ${profile.lastName}`.trim()}
+                  referrerPolicy="no-referrer"
+                  className="w-16 h-16 rounded-full object-cover border border-slate-200 dark:border-slate-700 bg-slate-800"
+                />
+              ) : (
+                <div className="w-16 h-16 rounded-full border border-slate-200 dark:border-slate-700 bg-blue-600/15 flex items-center justify-center text-lg font-display font-bold text-blue-500">
+                  {(profile.firstName?.[0] || profile.email?.[0] || 'U').toUpperCase()}
+                </div>
+              )}
               <div>
                 <h1 className="text-base font-display font-semibold text-slate-900 dark:text-white">
                   General Information
@@ -281,8 +291,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span>Saving</span>
                   <AnimatedThreeDots variant="wave" size="sm" />
                 </>
-              ) : (
+              ) : profile.isAuthenticated ? (
                 'Save All Changes'
+              ) : (
+                'Sign In to Save Changes'
               )}
             </button>
           </div>

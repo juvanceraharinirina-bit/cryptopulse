@@ -526,9 +526,7 @@ export const AdminView: React.FC = () => {
                     {formatRelativeTime(u.createdAt)}
                   </td>
                   <td className="py-3 px-5 text-right">
-                    {u.isDemo ? (
-                      <span className="text-[11px] text-slate-400">Default Demo</span>
-                    ) : confirmDeleteId === u.id ? (
+                    {confirmDeleteId === u.id ? (
                       <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"

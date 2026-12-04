@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ChevronDown, ChevronUp, ExternalLink, ShieldCheck, Wallet, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, ShieldCheck, Wallet, X } from 'lucide-react';
 
 interface SolanaProvider {
   isPhantom?: boolean;
@@ -27,17 +27,6 @@ interface SolanaConnectModalProps {
     provider: 'Phantom' | 'Solflare' | 'Backpack' | 'WatchOnly';
   }) => Promise<void>;
 }
-
-const SAMPLE_WALLETS = [
-  {
-    label: 'Jito Mainnet Reserve',
-    address: 'J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn',
-  },
-  {
-    label: 'Solana Foundation Stake',
-    address: 'GThUX1Atko4tqhN2NaiTazWSeFWMuiUiswQ4eT5v9J72',
-  },
-];
 
 const WalletBrandGlyph: React.FC<{ name: string }> = ({ name }) => {
   if (name === 'Phantom') {
@@ -314,24 +303,6 @@ export const SolanaConnectModal: React.FC<SolanaConnectModalProps> = ({
                           placeholder="Paste Solana Base58 public address..."
                           className="w-full px-3.5 py-2.5 text-xs font-mono rounded-xl bg-[#0A0D16] border border-slate-800 text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
                         />
-
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-                          <span>Quick test:</span>
-                          {SAMPLE_WALLETS.map((sample) => (
-                            <button
-                              key={sample.address}
-                              type="button"
-                              onClick={() => {
-                                setManualAddress(sample.address);
-                                setManualLabel(sample.label);
-                              }}
-                              className="inline-flex items-center gap-1 text-blue-400 hover:text-blue-300 underline"
-                            >
-                              {sample.label}
-                              <ExternalLink className="w-3 h-3" />
-                            </button>
-                          ))}
-                        </div>
 
                         <button
                           type="submit"

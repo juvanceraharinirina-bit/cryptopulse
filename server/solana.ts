@@ -321,10 +321,21 @@ export async function fetchSolanaWalletPortfolio(address: string): Promise<Solan
   const marketById = new Map(marketLookup.map((c) => [c.id, c]));
   const btcTick = simplePrices['bitcoin'];
   const solTick = simplePrices['solana'];
+  const btcMarketUsd = marketById.get('bitcoin')?.current_price ?? 0;
   const eurPerUsd =
-    btcTick?.priceUsd && btcTick.priceEur ? btcTick.priceEur / btcTick.priceUsd : 0.92;
+    btcTick?.priceUsd && btcTick.priceEur
+      ? btcTick.priceEur / btcTick.priceUsd
+      : solTick?.priceUsd && solTick.priceEur
+        ? solTick.priceEur / solTick.priceUsd
+        : 0;
   const btcPerUsd =
-    btcTick?.priceUsd && btcTick.priceBtc ? btcTick.priceBtc / btcTick.priceUsd : 1 / 60000;
+    btcTick?.priceUsd && btcTick.priceBtc
+      ? btcTick.priceBtc / btcTick.priceUsd
+      : solTick?.priceUsd && solTick.priceBtc
+        ? solTick.priceBtc / solTick.priceUsd
+        : btcMarketUsd > 0
+          ? 1 / btcMarketUsd
+          : 0;
 
   const holdings: SolanaTokenHolding[] = [];
 

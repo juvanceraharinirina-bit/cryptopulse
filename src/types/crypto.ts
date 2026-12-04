@@ -288,7 +288,6 @@ export interface AdminUserSummary {
   id: string;
   email: string;
   fullName: string;
-  isDemo: boolean;
   watchlistCount: number;
   alertsCount: number;
   walletsCount: number;

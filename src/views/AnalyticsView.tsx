@@ -446,7 +446,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-            <span>Inspect sample tokens:</span>
+            <span>Mainnet Solana tokens:</span>
             {VITALITY_PRESETS.map((preset) => (
               <button
                 key={preset.label}

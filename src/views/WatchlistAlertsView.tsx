@@ -138,12 +138,14 @@ export const WatchlistAlertsView: React.FC<WatchlistAlertsViewProps> = ({
 
   const usdToDisplayRate = useMemo(() => {
     if (currency === 'usd') return 1;
-    const btcDisplay = coinMap.get('bitcoin')?.current_price;
-    const btcUsd = usdPrices['bitcoin'];
-    if (btcDisplay && btcUsd && btcUsd > 0) {
-      return btcDisplay / btcUsd;
+    for (const refId of ['bitcoin', 'solana', 'ethereum']) {
+      const refDisplay = coinMap.get(refId)?.current_price;
+      const refUsd = usdPrices[refId];
+      if (refDisplay && refUsd && refUsd > 0) {
+        return refDisplay / refUsd;
+      }
     }
-    return currency === 'eur' ? 0.92 : 1 / 95000;
+    return 0;
   }, [currency, coinMap, usdPrices]);
 
   const getCoinPriceInCurrency = (coinId: string, targetCurr: CurrencyCode): number | undefined => {

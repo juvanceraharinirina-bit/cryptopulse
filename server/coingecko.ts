@@ -339,23 +339,29 @@ export async function getGlobalMarketData(): Promise<GlobalMarketData> {
               ? 'Fear'
               : 'Extreme Fear';
 
-    const mcapUsd = d.total_market_cap?.usd || 3200000000000;
-    const volUsd = d.total_volume?.usd || 140000000000;
+    const mcapUsd = d.total_market_cap?.usd ?? 0;
+    const volUsd = d.total_volume?.usd ?? 0;
+    const liveBtcTick = lastLiveSimplePrices['bitcoin'];
+    const liveEurRate =
+      liveBtcTick?.priceUsd && liveBtcTick.priceEur
+        ? liveBtcTick.priceEur / liveBtcTick.priceUsd
+        : 0;
+    const liveBtcUsd = liveBtcTick?.priceUsd || 0;
 
     const resultGlobal: GlobalMarketData = {
-      active_cryptocurrencies: d.active_cryptocurrencies || 15000,
-      markets: d.markets || 1100,
+      active_cryptocurrencies: d.active_cryptocurrencies ?? 0,
+      markets: d.markets ?? 0,
       total_market_cap_usd: mcapUsd,
       total_volume_usd: volUsd,
       total_market_cap: {
         usd: mcapUsd,
-        eur: d.total_market_cap?.eur || mcapUsd * 0.92,
-        btc: d.total_market_cap?.btc || mcapUsd / 60000,
+        eur: d.total_market_cap?.eur ?? (liveEurRate > 0 ? mcapUsd * liveEurRate : 0),
+        btc: d.total_market_cap?.btc ?? (liveBtcUsd > 0 ? mcapUsd / liveBtcUsd : 0),
       },
       total_volume: {
         usd: volUsd,
-        eur: d.total_volume?.eur || volUsd * 0.92,
-        btc: d.total_volume?.btc || volUsd / 60000,
+        eur: d.total_volume?.eur ?? (liveEurRate > 0 ? volUsd * liveEurRate : 0),
+        btc: d.total_volume?.btc ?? (liveBtcUsd > 0 ? volUsd / liveBtcUsd : 0),
       },
       market_cap_change_percentage_24h_usd: change24,
       btc_dominance: btcDom,
@@ -380,17 +386,29 @@ export async function getGlobalMarketData(): Promise<GlobalMarketData> {
       const btc = stored.find((c) => c.id === 'bitcoin');
       const eth = stored.find((c) => c.id === 'ethereum');
       const sol = stored.find((c) => c.id === 'solana');
-      const btcDom = sumCap > 0 && btc ? (btc.market_cap / sumCap) * 100 : 55;
-      const ethDom = sumCap > 0 && eth ? (eth.market_cap / sumCap) * 100 : 12;
-      const solDom = sumCap > 0 && sol ? (sol.market_cap / sumCap) * 100 : 3.5;
-      const btcUsd = btc?.current_price || 60000;
+      const btcDom = sumCap > 0 && btc ? (btc.market_cap / sumCap) * 100 : 0;
+      const ethDom = sumCap > 0 && eth ? (eth.market_cap / sumCap) * 100 : 0;
+      const solDom = sumCap > 0 && sol ? (sol.market_cap / sumCap) * 100 : 0;
+      const btcUsd = btc?.current_price || lastLiveSimplePrices['bitcoin']?.priceUsd || 0;
+      const eurRate =
+        lastLiveSimplePrices['bitcoin']?.priceUsd && lastLiveSimplePrices['bitcoin']?.priceEur
+          ? lastLiveSimplePrices['bitcoin'].priceEur / lastLiveSimplePrices['bitcoin'].priceUsd
+          : 0;
       return {
         active_cryptocurrencies: stored.length,
-        markets: 1100,
+        markets: 0,
         total_market_cap_usd: sumCap,
         total_volume_usd: sumVol,
-        total_market_cap: { usd: sumCap, eur: sumCap * 0.92, btc: sumCap / btcUsd },
-        total_volume: { usd: sumVol, eur: sumVol * 0.92, btc: sumVol / btcUsd },
+        total_market_cap: {
+          usd: sumCap,
+          eur: eurRate > 0 ? sumCap * eurRate : 0,
+          btc: btcUsd > 0 ? sumCap / btcUsd : 0,
+        },
+        total_volume: {
+          usd: sumVol,
+          eur: eurRate > 0 ? sumVol * eurRate : 0,
+          btc: btcUsd > 0 ? sumVol / btcUsd : 0,
+        },
         market_cap_change_percentage_24h_usd: 0,
         btc_dominance: btcDom,
         eth_dominance: ethDom,

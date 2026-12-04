@@ -13,8 +13,6 @@ import {
 } from './schema.ts';
 import { CurrencyCode, UserProfile } from '../types/crypto.ts';
 
-const DEFAULT_AVATAR = '/src/assets/images/avatar_crypto_analyst_1796157230361.jpg';
-
 function splitDisplayName(displayName?: string | null, email?: string): {
   firstName: string;
   lastName: string;
@@ -24,13 +22,13 @@ function splitDisplayName(displayName?: string | null, email?: string): {
     const parts = cleaned.split(/\s+/);
     return {
       firstName: parts[0].slice(0, 50),
-      lastName: (parts.slice(1).join(' ') || 'Analyst').slice(0, 50),
+      lastName: (parts.slice(1).join(' ') || '').slice(0, 50),
     };
   }
-  const handle = (email || 'analyst').split('@')[0] || 'CryptoPulse';
+  const handle = (email || 'user').split('@')[0] || 'User';
   return {
     firstName: handle.slice(0, 50),
-    lastName: 'Analyst',
+    lastName: '',
   };
 }
 
@@ -57,161 +55,6 @@ function mapRowToProfile(row: typeof users.$inferSelect): UserProfile {
   };
 }
 
-async function seedStarterWorkspace(uid: string): Promise<void> {
-  const now = new Date();
-  const starterWatchlist = [
-    'bitcoin',
-    'ethereum',
-    'solana',
-    'jupiter-exchange-solana',
-    'chainlink',
-  ];
-
-  const insertedWatchlist = await db
-    .insert(watchlists)
-    .values({ userUid: uid, name: 'Main Watchlist' })
-    .onConflictDoNothing()
-    .returning({ id: watchlists.id });
-
-  const watchlistId = insertedWatchlist[0]?.id ?? null;
-
-  await db
-    .insert(watchlistItems)
-    .values(starterWatchlist.map((coinId) => ({ userUid: uid, watchlistId, coinId })))
-    .onConflictDoNothing();
-
-  await db
-    .insert(priceAlerts)
-    .values([
-      {
-        id: `alert-${crypto.randomUUID()}`,
-        userUid: uid,
-        coinId: 'bitcoin',
-        symbol: 'BTC',
-        name: 'Bitcoin',
-        targetPrice: 110000,
-        currency: 'usd',
-        condition: 'ABOVE',
-        frequency: 'ONE_TIME',
-        isActive: true,
-        triggeredCount: 0,
-        createdAt: now,
-      },
-      {
-        id: `alert-${crypto.randomUUID()}`,
-        userUid: uid,
-        coinId: 'solana',
-        symbol: 'SOL',
-        name: 'Solana',
-        targetPrice: 120,
-        currency: 'usd',
-        condition: 'BELOW',
-        frequency: 'ONE_TIME',
-        isActive: true,
-        triggeredCount: 0,
-        createdAt: now,
-      },
-    ])
-    .onConflictDoNothing();
-
-  await db
-    .insert(portfolioAssets)
-    .values([
-      {
-        id: `asset-${crypto.randomUUID()}`,
-        userUid: uid,
-        coinId: 'bitcoin',
-        symbol: 'BTC',
-        name: 'Bitcoin',
-        quantity: 0.28,
-        averageBuyPrice: 68400,
-        addedAt: now,
-      },
-      {
-        id: `asset-${crypto.randomUUID()}`,
-        userUid: uid,
-        coinId: 'ethereum',
-        symbol: 'ETH',
-        name: 'Ethereum',
-        quantity: 3.4,
-        averageBuyPrice: 2650,
-        addedAt: now,
-      },
-      {
-        id: `asset-${crypto.randomUUID()}`,
-        userUid: uid,
-        coinId: 'solana',
-        symbol: 'SOL',
-        name: 'Solana',
-        quantity: 42.5,
-        averageBuyPrice: 148,
-        addedAt: now,
-      },
-      {
-        id: `asset-${crypto.randomUUID()}`,
-        userUid: uid,
-        coinId: 'usd-coin',
-        symbol: 'USDC',
-        name: 'USD Coin',
-        quantity: 3250,
-        averageBuyPrice: 1.0,
-        addedAt: now,
-      },
-    ])
-    .onConflictDoNothing();
-
-  await db
-    .insert(portfolioActivities)
-    .values([
-      {
-        id: `act-${crypto.randomUUID()}`,
-        userUid: uid,
-        type: 'RECEIVE',
-        coinId: 'solana',
-        symbol: 'SOL',
-        amount: 15.0,
-        priceUsd: 185.4,
-        timestamp: new Date(Date.now() - 86400000 * 2),
-      },
-      {
-        id: `act-${crypto.randomUUID()}`,
-        userUid: uid,
-        type: 'BUY',
-        coinId: 'bitcoin',
-        symbol: 'BTC',
-        amount: 0.08,
-        priceUsd: 89200,
-        timestamp: new Date(Date.now() - 86400000 * 6),
-      },
-      {
-        id: `act-${crypto.randomUUID()}`,
-        userUid: uid,
-        type: 'BUY',
-        coinId: 'ethereum',
-        symbol: 'ETH',
-        amount: 1.2,
-        priceUsd: 2980,
-        timestamp: new Date(Date.now() - 86400000 * 11),
-      },
-    ])
-    .onConflictDoNothing();
-
-  await db
-    .insert(solanaWallets)
-    .values([
-      {
-        id: `wallet-${crypto.randomUUID()}`,
-        userUid: uid,
-        label: 'Jito Mainnet Reserve',
-        address: 'J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn',
-        provider: 'WatchOnly',
-        network: 'mainnet-beta',
-        connectedAt: now,
-      },
-    ])
-    .onConflictDoNothing();
-}
-
 export async function getOrCreateUser(params: {
   uid: string;
   email: string;
@@ -223,7 +66,7 @@ export async function getOrCreateUser(params: {
       .trim()
       .toLowerCase();
     const { firstName, lastName } = splitDisplayName(params.displayName, normalizedEmail);
-    const avatarUrl = params.photoURL?.trim() || DEFAULT_AVATAR;
+    const avatarUrl = params.photoURL?.trim() || '';
 
     const upserted = await db
       .insert(users)
@@ -233,30 +76,18 @@ export async function getOrCreateUser(params: {
         firstName,
         lastName,
         avatarUrl,
+        seededWorkspace: true,
       })
       .onConflictDoUpdate({
         target: users.uid,
         set: {
           email: normalizedEmail,
+          ...(avatarUrl ? { avatarUrl } : {}),
         },
       })
       .returning();
 
-    const userRow = upserted[0];
-
-    if (!userRow.seededWorkspace) {
-      const claimedSeed = await db
-        .update(users)
-        .set({ seededWorkspace: true })
-        .where(and(eq(users.uid, params.uid), eq(users.seededWorkspace, false)))
-        .returning({ uid: users.uid });
-
-      if (claimedSeed.length > 0) {
-        await seedStarterWorkspace(params.uid);
-      }
-    }
-
-    return mapRowToProfile(userRow);
+    return mapRowToProfile(upserted[0]);
   } catch (error) {
     console.error('Database query failed (getOrCreateUser):', error);
     throw new Error('Database query failed. Please try again later.', { cause: error });
@@ -322,7 +153,6 @@ export async function getAdminUsersSummaryPg(): Promise<
     id: string;
     email: string;
     fullName: string;
-    isDemo: boolean;
     watchlistCount: number;
     alertsCount: number;
     walletsCount: number;
@@ -360,7 +190,6 @@ export async function getAdminUsersSummaryPg(): Promise<
       id: u.uid,
       email: u.email,
       fullName: `${u.firstName} ${u.lastName}`.trim(),
-      isDemo: false,
       watchlistCount: wlMap.get(u.uid) ?? 0,
       alertsCount: alMap.get(u.uid) ?? 0,
       walletsCount: waMap.get(u.uid) ?? 0,

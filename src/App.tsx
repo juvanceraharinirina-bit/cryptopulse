@@ -170,10 +170,10 @@ export default function App() {
 
   // User Workspace State
   const [profile, setProfile] = useState<UserProfile>({
-    id: 'demo-workspace',
-    email: 'guest@cryptopulse.app',
-    firstName: 'Tahintsoa',
-    lastName: 'Raharinirina',
+    id: 'guest',
+    email: '',
+    firstName: 'Guest',
+    lastName: '',
     phone: '',
     defaultCurrency: 'usd',
     defaultLanguage: 'English',
@@ -181,7 +181,7 @@ export default function App() {
     githubUrl: '',
     superteamUrl: '',
     bio: '',
-    avatarUrl: '/src/assets/images/avatar_crypto_analyst_1796157230361.jpg',
+    avatarUrl: '',
     notificationsEnabled: true,
     soundEnabled: false,
     isAuthenticated: false,
@@ -436,8 +436,11 @@ export default function App() {
     if (authKey === 'guest') {
       setProfile((prev) => ({
         ...prev,
-        id: 'demo-workspace',
-        email: 'guest@cryptopulse.app',
+        id: 'guest',
+        email: '',
+        firstName: 'Guest',
+        lastName: '',
+        avatarUrl: '',
         isAuthenticated: false,
       }));
       setWatchlist([]);
@@ -756,6 +759,11 @@ export default function App() {
   }
 
   async function handleSaveProfile(updates: Partial<UserProfile>): Promise<void> {
+    if (!profile.isAuthenticated) {
+      setAuthModalOpen(true);
+      showToast('Sign in with Google to save account preferences.', 4000);
+      return;
+    }
     const res = await api.updateProfile(updates);
     setProfile(res.profile);
     if (updates.defaultCurrency) {
@@ -788,8 +796,11 @@ export default function App() {
     setWallets([]);
     setProfile((prev) => ({
       ...prev,
-      id: 'demo-workspace',
-      email: 'guest@cryptopulse.app',
+      id: 'guest',
+      email: '',
+      firstName: 'Guest',
+      lastName: '',
+      avatarUrl: '',
       isAuthenticated: false,
     }));
     setAuthKey('guest');
@@ -1618,12 +1629,18 @@ export default function App() {
                         onClick={() => setAccountMenuOpen((v) => !v)}
                         className="btn-secondary h-10 pl-2 pr-3 rounded-xl"
                       >
-                        <img
-                          src={profile.avatarUrl}
-                          alt={profile.firstName}
-                          referrerPolicy="no-referrer"
-                          className="w-6 h-6 rounded-lg object-cover"
-                        />
+                        {profile.avatarUrl ? (
+                          <img
+                            src={profile.avatarUrl}
+                            alt={profile.firstName}
+                            referrerPolicy="no-referrer"
+                            className="w-6 h-6 rounded-lg object-cover"
+                          />
+                        ) : (
+                          <span className="w-6 h-6 rounded-lg bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-[11px] font-bold text-blue-500">
+                            {(profile.firstName?.[0] || profile.email?.[0] || 'U').toUpperCase()}
+                          </span>
+                        )}
                         <span className="hidden sm:inline text-xs font-semibold text-slate-900 dark:text-white">
                           {profile.firstName}
                         </span>
