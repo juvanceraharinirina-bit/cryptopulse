@@ -1,6 +1,6 @@
 import { Connection, LAMPORTS_PER_SOL, PublicKey } from '@solana/web3.js';
 import { recordApiLog } from '../src/db/reports.ts';
-import {
+import type {
   SolanaTokenHolding,
   SolanaTxRecord,
   SolanaWalletPortfolio,

@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import { apiLogs, cryptos, marketReports, marketSnapshots, solanaTokenLaunches } from './schema.ts';
-import {
+import type {
   AiMarketReport,
   ApiLogRecord,
   MarketCoin,

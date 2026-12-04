@@ -1,6 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { recordApiLog } from '../src/db/reports.ts';
-import {
+import type {
   AiReportStructuredContent,
   GlobalMarketData,
   MarketCategory,

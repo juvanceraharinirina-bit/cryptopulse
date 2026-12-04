@@ -329,7 +329,7 @@ export const AdminView: React.FC = () => {
           <div className="mt-2 text-2xl font-mono font-bold tabular-nums text-slate-900 dark:text-white">
             {overview.stats.totalUsers}
           </div>
-          <div className="mt-1 text-[11px] text-slate-400">Registered PostgreSQL users</div>
+          <div className="mt-1 text-[11px] text-slate-400">Registered workspace users</div>
         </div>
 
         <div className="rounded-xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800 p-4">

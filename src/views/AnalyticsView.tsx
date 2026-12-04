@@ -1739,7 +1739,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 <span>Solana Token Survival Tracker (7D &amp; 30D Liquidity)</span>
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Tracks newly launched Solana tokens in PostgreSQL and measures how many retain real pool liquidity (&ge;$10K reserve &amp; &ge;$1K 24h vol) after 7 and 30 days
+                Tracks newly launched Solana tokens and measures how many retain real pool liquidity (&ge;$10K reserve &amp; &ge;$1K 24h vol) after 7 and 30 days
               </p>
             </div>
 
@@ -1761,7 +1761,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 {survival ? survival.totalTracked : '—'}
               </div>
               <div className="mt-0.5 text-[11px] font-mono text-blue-500">
-                {survival ? `${survival.newLaunchCount} launched <7 days` : 'PostgreSQL cohort'}
+                {survival ? `${survival.newLaunchCount} launched <7 days` : 'Tracked cohort'}
               </div>
             </div>
 

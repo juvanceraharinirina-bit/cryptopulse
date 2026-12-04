@@ -11,7 +11,7 @@ import {
   watchlistItems,
   watchlists,
 } from './schema.ts';
-import { CurrencyCode, UserProfile } from '../types/crypto.ts';
+import type { CurrencyCode, UserProfile } from '../types/crypto.ts';
 
 function splitDisplayName(displayName?: string | null, email?: string): {
   firstName: string;

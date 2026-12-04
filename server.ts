@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import express, { NextFunction, Request, Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import http from 'http';
 import path from 'path';
 import crypto from 'crypto';
@@ -82,11 +82,11 @@ import {
   upsertUserWallet,
 } from './src/db/workspace.ts';
 import {
-  AuthRequest,
+  type AuthRequest,
   requireAuth,
   verifyFirebaseBearerToken,
 } from './src/middleware/auth.ts';
-import {
+import type {
   AiMarketReport,
   CurrencyCode,
   LivePriceTick,
@@ -2042,7 +2042,7 @@ async function startServer(): Promise<void> {
             : 'RPC check degraded or unreachable',
         },
         {
-          name: 'Cloud SQL PostgreSQL',
+          name: 'Workspace Data Store',
           status: dbCheck.ok ? 'operational' : 'degraded',
           latencyMs: dbCheck.latencyMs,
           detail: `${usersSummary.length} users · ${totalReports} AI reports`,

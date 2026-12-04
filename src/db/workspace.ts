@@ -12,7 +12,7 @@ import {
   watchlistItems,
   watchlists,
 } from './schema.ts';
-import {
+import type {
   AlertCondition,
   AlertFrequency,
   CurrencyCode,

@@ -262,7 +262,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span aria-hidden="true">·</span>
                 <span>On-Chain Pool &amp; SPL Mint Telemetry</span>
                 <span aria-hidden="true">·</span>
-                <span>PostgreSQL Cohort History</span>
+                <span>Historical Launch Cohorts</span>
               </div>
               <h1 className="text-xl sm:text-2xl font-display font-bold tracking-tight text-slate-900 dark:text-white text-balance">
                 Solana Pulse — Token Lifecycle &amp; Liquidity Intelligence

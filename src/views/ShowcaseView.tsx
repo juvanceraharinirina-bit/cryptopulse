@@ -424,7 +424,7 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                 </h2>
                 <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
                   Every indicator, liquidity ratio, and briefing below is computed from live API
-                  streams and persisted PostgreSQL history.
+                  streams and historical cohort tracking.
                 </p>
               </div>
 
@@ -589,7 +589,7 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                     ) : (
                       <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
                         Generate structured 24h, 7d, or 30d market briefings synthesized from live
-                        CoinGecko and Solana DEX pool snapshots, stored in PostgreSQL.
+                        CoinGecko and Solana DEX pool snapshots, saved to your archive.
                       </p>
                     )}
                   </div>
@@ -897,8 +897,8 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                   </h2>
                   <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                     Every API request runs strictly server-side with deduplication, smart TTL
-                    caching, WebSocket tick broadcasting, and relational Cloud SQL PostgreSQL
-                    persistence.
+                    caching, WebSocket tick broadcasting, and persistent cloud
+                    storage.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-3 shrink-0">
@@ -942,10 +942,10 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                 </div>
                 <div className="space-y-1.5">
                   <div className="font-display font-semibold text-slate-900 dark:text-white">
-                    03. PostgreSQL &amp; Gemini AI
+                    03. Cloud Sync &amp; Gemini AI
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Cloud SQL relational persistence via Drizzle ORM paired with Firebase Google
+                    Synced portfolio, alerts, and cohort history paired with Firebase Google
                     Auth and Gemini daily market briefings.
                   </p>
                 </div>

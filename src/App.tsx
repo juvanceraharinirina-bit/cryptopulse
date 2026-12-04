@@ -1839,7 +1839,7 @@ export default function App() {
                             Personal Portfolio Ledger
                           </h2>
                           <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                            Sign in with Google to record buys, sells, and cost basis in PostgreSQL.
+                            Sign in with Google to record buys, sells, and cost basis in your account.
                           </p>
                           <button
                             type="button"
@@ -1858,7 +1858,7 @@ export default function App() {
                         {!profile.isAuthenticated && (
                           <div className="rounded-xl bg-blue-500/10 border border-blue-500/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
                             <span className="text-slate-700 dark:text-slate-200">
-                              Sign in with Google to save Watchlist tokens and armed Price Alerts to your PostgreSQL account.
+                              Sign in with Google to save Watchlist tokens and armed Price Alerts to your account.
                             </span>
                             <button
                               type="button"

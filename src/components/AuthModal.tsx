@@ -156,7 +156,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               <div className="pt-1 flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-                <span>Verified session token · PostgreSQL workspace persistence</span>
+                <span>Verified session token · Synced workspace storage</span>
               </div>
             </div>
           </motion.div>

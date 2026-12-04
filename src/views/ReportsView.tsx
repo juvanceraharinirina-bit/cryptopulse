@@ -177,7 +177,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       setActiveReport(res.report);
       if (res.saved) {
         setReports((prev) => [res.report, ...prev.filter((r) => r.id !== res.report.id)]);
-        setStatusNotice('Report generated from live CoinGecko + Solana data and saved to PostgreSQL.');
+        setStatusNotice('Report generated from live CoinGecko + Solana data and saved to your archive.');
       } else {
         setStatusNotice(
           'Live report generated in preview mode. Sign in to save reports to your workspace history.'
@@ -446,7 +446,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             {!isAuthenticated ? (
               <div className="p-5 text-xs text-slate-500 space-y-3">
                 <p>
-                  You can generate and export live AI market reports immediately. Sign in with Google to archive custom reports across sessions in PostgreSQL.
+                  You can generate and export live AI market reports immediately. Sign in with Google to archive custom reports across sessions in your account.
                 </p>
                 <button
                   type="button"
