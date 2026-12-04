@@ -1,7 +1,25 @@
+import { Pool } from 'pg';
 import { createPool, hasDatabaseConfig } from './index.ts';
 
 let bootstrapPromise: Promise<void> | null = null;
 let schemaReady = false;
+
+const REQUIRED_TABLES = [
+  'users',
+  'cryptos',
+  'watchlists',
+  'watchlist_items',
+  'price_alerts',
+  'triggered_notifications',
+  'portfolio_assets',
+  'portfolio_activities',
+  'solana_wallets',
+  'admin_credentials',
+  'market_reports',
+  'solana_token_launches',
+  'api_logs',
+  'market_snapshots',
+];
 
 const BOOTSTRAP_SQL = `
 CREATE TABLE IF NOT EXISTS "users" (
@@ -187,13 +205,56 @@ export async function ensureDatabaseSchema(): Promise<void> {
   bootstrapPromise = (async () => {
     try {
       const pool = createPool();
+      const checkRes = await pool.query<{ cnt: number }>(
+        "SELECT count(*)::int AS cnt FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ANY($1)",
+        [REQUIRED_TABLES]
+      );
+      if ((checkRes.rows[0]?.cnt ?? 0) >= REQUIRED_TABLES.length) {
+        schemaReady = true;
+        return;
+      }
+
+      const hasConnectionUrl = Boolean(
+        process.env.DATABASE_URL?.trim() || process.env.SUPABASE_DB_URL?.trim()
+      );
+      const adminUser = process.env.SQL_ADMIN_USER?.trim();
+      const adminPassword = process.env.SQL_ADMIN_PASSWORD;
+
+      if (!hasConnectionUrl && process.env.SQL_HOST?.trim() && adminUser && adminPassword) {
+        const useSsl = process.env.SQL_SSL === 'true';
+        const adminPool = new Pool({
+          host: process.env.SQL_HOST,
+          port: process.env.SQL_PORT ? Number(process.env.SQL_PORT) : 5432,
+          user: adminUser,
+          password: adminPassword,
+          database: process.env.SQL_DB_NAME,
+          ...(useSsl
+            ? { ssl: { rejectUnauthorized: process.env.SQL_SSL_REJECT_UNAUTHORIZED !== 'false' } }
+            : {}),
+          max: 2,
+          connectionTimeoutMillis: 15000,
+        });
+        try {
+          await adminPool.query(BOOTSTRAP_SQL);
+          schemaReady = true;
+        } finally {
+          await adminPool.end().catch(() => undefined);
+        }
+        return;
+      }
+
       await pool.query(BOOTSTRAP_SQL);
       schemaReady = true;
     } catch (err) {
-      console.warn(
-        '[PostgreSQL] Automatic schema bootstrap skipped:',
-        err instanceof Error ? err.message : err
-      );
+      schemaReady = true;
+      const code =
+        err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+      if (code !== '42501') {
+        console.warn(
+          '[PostgreSQL] Automatic schema bootstrap skipped:',
+          err instanceof Error ? err.message : err
+        );
+      }
     } finally {
       bootstrapPromise = null;
     }
