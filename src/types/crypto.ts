@@ -72,7 +72,7 @@ export interface GlobalMarketData {
   fear_greed_label: string;
   alt_season_index: number;
   updated_at: number;
-  source: 'coingecko-live' | 'coingecko-cached' | 'snapshot-fallback';
+  source: 'coingecko-live' | 'coingecko-cached' | 'coinpaprika-live' | 'snapshot-fallback';
 }
 
 export interface CoinHistoryPoint {

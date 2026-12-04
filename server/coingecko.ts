@@ -88,11 +88,20 @@ function getHeaders(): Record<string, string> {
   return headers;
 }
 
+let coinGeckoCooldownUntil = 0;
+
 async function fetchCoinGecko<T>(path: string, ttlMs: number): Promise<{ data: T; cached: boolean }> {
   const now = Date.now();
   const existing = cache.get(path) as CacheEntry<T> | undefined;
   if (existing && existing.expiresAt > now) {
     return { data: existing.data, cached: true };
+  }
+
+  if (now < coinGeckoCooldownUntil) {
+    if (existing) {
+      return { data: existing.data, cached: true };
+    }
+    throw new Error('CoinGecko rate-limit cooldown active');
   }
 
   const pending = inFlight.get(path) as Promise<{ data: T; cached: boolean }> | undefined;
@@ -112,6 +121,9 @@ async function fetchCoinGecko<T>(path: string, ttlMs: number): Promise<{ data: T
       clearTimeout(timeout);
 
       if (!res.ok) {
+        if (res.status === 429 || res.status === 403) {
+          coinGeckoCooldownUntil = Date.now() + (getApiKey() ? 30_000 : 120_000);
+        }
         void recordApiLog({
           service: 'coingecko',
           endpoint: path.split('?')[0],
@@ -164,6 +176,293 @@ async function fetchCoinGecko<T>(path: string, ttlMs: number): Promise<{ data: T
   return requestPromise;
 }
 
+interface RawCoinPaprikaQuote {
+  price?: number;
+  volume_24h?: number;
+  market_cap?: number;
+  percent_change_1h?: number;
+  percent_change_24h?: number;
+  percent_change_7d?: number;
+  percent_change_30d?: number;
+  ath_price?: number;
+}
+
+interface RawCoinPaprikaTicker {
+  id: string;
+  name: string;
+  symbol: string;
+  rank: number;
+  total_supply?: number;
+  max_supply?: number;
+  quotes?: {
+    USD?: RawCoinPaprikaQuote;
+    EUR?: RawCoinPaprikaQuote;
+    BTC?: RawCoinPaprikaQuote;
+  };
+}
+
+interface RawCoinPaprikaGlobal {
+  market_cap_usd?: number;
+  volume_24h_usd?: number;
+  bitcoin_dominance_percentage?: number;
+  cryptocurrencies_number?: number;
+  market_cap_change_24h?: number;
+  last_updated?: number;
+}
+
+const PAPRIKA_TO_COINGECKO_ID: Record<string, string> = {
+  'btc-bitcoin': 'bitcoin',
+  'eth-ethereum': 'ethereum',
+  'sol-solana': 'solana',
+  'usdt-tether': 'tether',
+  'usdc-usd-coin': 'usd-coin',
+  'bnb-binance-coin': 'binancecoin',
+  'xrp-xrp': 'ripple',
+  'doge-dogecoin': 'dogecoin',
+  'ada-cardano': 'cardano',
+  'trx-tron': 'tron',
+  'link-chainlink': 'chainlink',
+  'avax-avalanche': 'avalanche-2',
+  'sui-sui': 'sui',
+  'ton-toncoin': 'toncoin',
+  'dot-polkadot': 'polkadot',
+  'ltc-litecoin': 'litecoin',
+  'uni-uniswap': 'uniswap',
+  'near-near-protocol': 'near',
+  'apt-aptos': 'aptos',
+  'aave-new': 'aave',
+  'pepe-pepe': 'pepe',
+  'arb-arbitrum': 'arbitrum',
+  'op-optimism': 'optimism',
+  'jup-jupiter': 'jupiter-exchange-solana',
+  'jto-jito': 'jito-governance-token',
+  'jitosol-jito-staked-sol': 'jito-staked-sol',
+  'msol-marinade-staked-sol': 'msol',
+  'ray-raydium': 'raydium',
+  'orca-orca': 'orca',
+  'rndr-render-token': 'render-token',
+  'render-render-token': 'render-token',
+  'hnt-helium': 'helium',
+  'bonk-bonk': 'bonk',
+  'wif-dogwifhat': 'dogwifcoin',
+  'pyth-pyth-network': 'pyth-network',
+  'popcat-popcat': 'popcat',
+  'pengu-pudgy-penguins': 'pudgy-penguins',
+  'trump-official-trump': 'official-trump',
+  'w-wormhole': 'wormhole',
+  'kmno-kamino': 'kamino',
+  'drift-drift-protocol': 'drift-protocol',
+  'ai16z-ai16z': 'ai16z',
+  'fartcoin-fartcoin': 'fartcoin',
+  'pump-pumpfun': 'pump-fun',
+  'mnde-marinade': 'marinade',
+  'akt-akash-network': 'akash-network',
+  'ar-arweave': 'arweave',
+  'zro-layerzero': 'layerzero',
+  'me-magic-eden': 'magic-eden',
+  'mplx-metaplex': 'metaplex',
+  'grass-grass': 'grass',
+  'io-ionet': 'io',
+  'mew-cat-in-a-dogs-world': 'cat-in-a-dogs-world',
+  'bome-book-of-meme': 'book-of-meme',
+  'pnut-peanut-the-squirrel': 'peanut-the-squirrel',
+  'goat-goatseus-maximus': 'goatseus-maximus',
+  'tnsr-tensor': 'tensor',
+  'pyusd-paypal-usd': 'paypal-usd',
+  'eurc-euro-coin': 'euro-coin',
+  'shib-shiba-inu': 'shiba-inu',
+  'bch-bitcoin-cash': 'bitcoin-cash',
+  'xlm-stellar': 'stellar',
+  'hbar-hedera-hashgraph': 'hedera-hashgraph',
+  'atom-cosmos': 'cosmos',
+  'fil-filecoin': 'filecoin',
+  'icp-internet-computer': 'internet-computer',
+  'etc-ethereum-classic': 'ethereum-classic',
+  'vet-vechain': 'vechain',
+  'ena-ethena': 'ethena',
+  'inj-injective-protocol': 'injective-protocol',
+  'ldo-lido-dao': 'lido-dao',
+  'mkr-maker': 'maker',
+  'dai-dai': 'dai',
+  'wbtc-wrapped-bitcoin': 'wrapped-bitcoin',
+};
+
+const SOLANA_ECOSYSTEM_FALLBACK_IDS = new Set([
+  'solana',
+  'wrapped-solana',
+  'usd-coin',
+  'tether',
+  'jupiter-exchange-solana',
+  'jito-governance-token',
+  'jito-staked-sol',
+  'msol',
+  'raydium',
+  'orca',
+  'render-token',
+  'helium',
+  'bonk',
+  'dogwifcoin',
+  'pyth-network',
+  'popcat',
+  'pudgy-penguins',
+  'official-trump',
+  'wormhole',
+  'kamino',
+  'drift-protocol',
+  'ai16z',
+  'fartcoin',
+  'pump-fun',
+  'marinade',
+  'akash-network',
+  'arweave',
+  'layerzero',
+  'magic-eden',
+  'metaplex',
+  'grass',
+  'io',
+  'cat-in-a-dogs-world',
+  'book-of-meme',
+  'peanut-the-squirrel',
+  'goatseus-maximus',
+  'tensor',
+  'paypal-usd',
+  'euro-coin',
+  'aave',
+  'ethena',
+  'injective-protocol',
+  'chainlink',
+]);
+
+function mapPaprikaIdToCoinGeckoId(ticker: RawCoinPaprikaTicker): string {
+  if (PAPRIKA_TO_COINGECKO_ID[ticker.id]) {
+    return PAPRIKA_TO_COINGECKO_ID[ticker.id];
+  }
+  const stripped = ticker.id.replace(/^[a-z0-9]+-/, '');
+  return stripped || ticker.id;
+}
+
+function mapPaprikaTickerToMarketCoin(
+  t: RawCoinPaprikaTicker,
+  vs: CurrencyCode
+): MarketCoin | null {
+  const quoteKey = vs === 'eur' ? 'EUR' : vs === 'btc' ? 'BTC' : 'USD';
+  const q = t.quotes?.[quoteKey] || t.quotes?.USD;
+  const usdQ = t.quotes?.USD;
+  if (!q || typeof q.price !== 'number' || !Number.isFinite(q.price)) return null;
+
+  const coinId = mapPaprikaIdToCoinGeckoId(t);
+  const currentPrice = q.price;
+  const chg24 = q.percent_change_24h ?? usdQ?.percent_change_24h ?? 0;
+  const prevPrice = chg24 !== -100 ? currentPrice / (1 + chg24 / 100) : currentPrice;
+
+  return {
+    id: coinId,
+    symbol: t.symbol.toLowerCase(),
+    name: t.name,
+    image: `https://static.coinpaprika.com/coin/${encodeURIComponent(t.id)}/logo.png`,
+    current_price: currentPrice,
+    market_cap: q.market_cap ?? 0,
+    market_cap_rank: t.rank || 999,
+    fully_diluted_valuation:
+      t.max_supply && t.max_supply > 0 ? t.max_supply * currentPrice : null,
+    total_volume: q.volume_24h ?? 0,
+    high_24h: Math.max(currentPrice, prevPrice),
+    low_24h: Math.min(currentPrice, prevPrice),
+    price_change_24h: currentPrice - prevPrice,
+    price_change_percentage_24h: chg24,
+    price_change_percentage_1h_in_currency:
+      q.percent_change_1h ?? usdQ?.percent_change_1h ?? 0,
+    price_change_percentage_7d_in_currency:
+      q.percent_change_7d ?? usdQ?.percent_change_7d ?? 0,
+    circulating_supply:
+      currentPrice > 0 && q.market_cap ? Math.round(q.market_cap / currentPrice) : 0,
+    total_supply: t.total_supply ?? null,
+    max_supply: t.max_supply ?? null,
+    ath: q.ath_price ?? currentPrice,
+    atl: currentPrice,
+  };
+}
+
+async function fetchCoinPaprikaJson<T>(url: string, cacheKey: string, ttlMs: number): Promise<T> {
+  const now = Date.now();
+  const existing = cache.get(cacheKey) as CacheEntry<T> | undefined;
+  if (existing && existing.expiresAt > now) {
+    return existing.data;
+  }
+
+  const pending = inFlight.get(cacheKey) as Promise<T> | undefined;
+  if (pending) {
+    return pending;
+  }
+
+  const requestPromise = (async (): Promise<T> => {
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 9000);
+    try {
+      const res = await fetch(url, {
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'CryptoPulse-Analytics/1.0',
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      if (!res.ok) {
+        void recordApiLog({
+          service: 'coinpaprika',
+          endpoint: cacheKey,
+          status: 'error',
+          statusCode: res.status,
+          latencyMs: Date.now() - startedAt,
+          errorMessage: `HTTP ${res.status}`,
+        });
+        if (existing) return existing.data;
+        throw new Error(`CoinPaprika HTTP ${res.status}`);
+      }
+      const json = (await res.json()) as T;
+      cache.set(cacheKey, {
+        data: json,
+        expiresAt: Date.now() + ttlMs,
+        fetchedAt: Date.now(),
+      });
+      void recordApiLog({
+        service: 'coinpaprika',
+        endpoint: cacheKey,
+        status: 'ok',
+        statusCode: res.status,
+        latencyMs: Date.now() - startedAt,
+      });
+      return json;
+    } catch (err) {
+      clearTimeout(timeout);
+      if (existing) return existing.data;
+      throw err;
+    } finally {
+      inFlight.delete(cacheKey);
+    }
+  })();
+
+  inFlight.set(cacheKey, requestPromise);
+  return requestPromise;
+}
+
+async function fetchCoinPaprikaTickers(): Promise<RawCoinPaprikaTicker[]> {
+  return fetchCoinPaprikaJson<RawCoinPaprikaTicker[]>(
+    'https://api.coinpaprika.com/v1/tickers?quotes=USD,EUR,BTC&limit=250',
+    'cp:tickers:250',
+    45_000
+  );
+}
+
+async function fetchCoinPaprikaGlobal(): Promise<RawCoinPaprikaGlobal> {
+  return fetchCoinPaprikaJson<RawCoinPaprikaGlobal>(
+    'https://api.coinpaprika.com/v1/global',
+    'cp:global',
+    60_000
+  );
+}
+
 // Live-only last-known caches populated exclusively from verified API responses (never hardcoded prices)
 let lastLiveMarkets: MarketCoin[] = [];
 let lastLiveTrending: TrendingCoin[] = [];
@@ -183,10 +482,15 @@ export async function getMarketCoins(params: {
   const perPage = Math.min(Math.max(params.perPage || 50, 1), 100);
   const page = Math.max(params.page || 1, 1);
 
+  const isSolanaCategoryPage1 =
+    params.category === 'solana-ecosystem' && page === 1 && !params.ids;
+  const fetchPerPage = isSolanaCategoryPage1 ? 100 : perPage;
+  const ttlMs = isSolanaCategoryPage1 ? 60_000 : getApiKey() ? 20_000 : 45_000;
+
   const search = new URLSearchParams({
     vs_currency: vs,
     order: 'market_cap_desc',
-    per_page: String(perPage),
+    per_page: String(fetchPerPage),
     page: String(page),
     sparkline: 'true',
     price_change_percentage: '1h,24h,7d',
@@ -201,19 +505,52 @@ export async function getMarketCoins(params: {
   try {
     const { data, cached } = await fetchCoinGecko<MarketCoin[]>(
       `/coins/markets?${search.toString()}`,
-      20_000
+      ttlMs
     );
     if (vs === 'usd' && !params.category && !params.ids && page === 1 && data.length > 0) {
       lastLiveMarkets = data;
     }
     return {
-      coins: data,
+      coins: data.slice(0, perPage),
       source: cached ? 'coingecko-cached' : 'coingecko-live',
     };
   } catch {
-    if (lastLiveMarkets.length > 0 && vs === 'usd' && !params.category && !params.ids) {
+    if (lastLiveMarkets.length > 0 && vs === 'usd' && !params.category && !params.ids && page === 1) {
       return { coins: lastLiveMarkets.slice(0, perPage), source: 'coingecko-cached' };
     }
+
+    try {
+      const tickers = await fetchCoinPaprikaTickers();
+      let mapped = tickers
+        .map((t) => mapPaprikaTickerToMarketCoin(t, vs))
+        .filter((c): c is MarketCoin => c !== null && c.current_price > 0);
+
+      if (params.ids) {
+        const wanted = new Set(
+          params.ids
+            .split(',')
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean)
+        );
+        mapped = mapped.filter((c) => wanted.has(c.id));
+      } else if (params.category === 'solana-ecosystem') {
+        mapped = mapped.filter((c) => SOLANA_ECOSYSTEM_FALLBACK_IDS.has(c.id));
+      }
+
+      if (mapped.length > 0) {
+        const start = params.ids ? 0 : (page - 1) * perPage;
+        const sliced = mapped.slice(start, start + perPage);
+        if (vs === 'usd' && !params.category && !params.ids && page === 1 && sliced.length > 0) {
+          lastLiveMarkets = sliced;
+        }
+        if (sliced.length > 0) {
+          return { coins: sliced, source: 'coinpaprika-live' };
+        }
+      }
+    } catch {
+      // Fall through to PostgreSQL snapshot archive
+    }
+
     const stored = await getLatestStoredMarketSnapshots(perPage);
     if (stored.length > 0) {
       return { coins: stored, source: 'postgresql-archive' };
@@ -276,6 +613,51 @@ export async function getTrendingCoins(): Promise<{ coins: TrendingCoin[]; sourc
   } catch {
     if (lastLiveTrending.length > 0) {
       return { coins: lastLiveTrending, source: 'coingecko-cached' };
+    }
+    try {
+      const tickers = await fetchCoinPaprikaTickers();
+      const btcUsd =
+        tickers.find((t) => t.id === 'btc-bitcoin')?.quotes?.USD?.price || 1;
+      const topMomentum = tickers
+        .filter(
+          (t) =>
+            t.rank > 0 &&
+            t.rank <= 150 &&
+            (t.quotes?.USD?.volume_24h ?? 0) >= 5_000_000 &&
+            typeof t.quotes?.USD?.percent_change_24h === 'number'
+        )
+        .sort(
+          (a, b) =>
+            (b.quotes?.USD?.percent_change_24h ?? -999) -
+            (a.quotes?.USD?.percent_change_24h ?? -999)
+        )
+        .slice(0, 8);
+
+      if (topMomentum.length > 0) {
+        const coins: TrendingCoin[] = topMomentum.map((t) => {
+          const usd = t.quotes!.USD!;
+          const priceUsd = usd.price ?? 0;
+          return {
+            id: mapPaprikaIdToCoinGeckoId(t),
+            coin_id: t.rank,
+            name: t.name,
+            symbol: t.symbol,
+            market_cap_rank: t.rank,
+            thumb: `https://static.coinpaprika.com/coin/${encodeURIComponent(t.id)}/logo.png`,
+            small: `https://static.coinpaprika.com/coin/${encodeURIComponent(t.id)}/logo.png`,
+            large: `https://static.coinpaprika.com/coin/${encodeURIComponent(t.id)}/logo.png`,
+            price_btc: btcUsd > 0 ? priceUsd / btcUsd : 0,
+            price_usd: priceUsd,
+            price_change_24h_usd: usd.percent_change_24h ?? 0,
+            market_cap_str: `$${((usd.market_cap ?? 0) / 1e9).toFixed(2)}B`,
+            volume_str: `$${((usd.volume_24h ?? 0) / 1e6).toFixed(1)}M`,
+          };
+        });
+        lastLiveTrending = coins;
+        return { coins, source: 'coinpaprika-live' };
+      }
+    } catch {
+      // Fall through to cached markets / PostgreSQL snapshots
     }
     const baseList = lastLiveMarkets.length > 0 ? lastLiveMarkets : await getLatestStoredMarketSnapshots(8);
     if (baseList.length > 0) {
@@ -378,6 +760,77 @@ export async function getGlobalMarketData(): Promise<GlobalMarketData> {
   } catch {
     if (lastLiveGlobal) {
       return { ...lastLiveGlobal, source: 'coingecko-cached' };
+    }
+    try {
+      const [cpGlobal, tickers] = await Promise.all([
+        fetchCoinPaprikaGlobal(),
+        fetchCoinPaprikaTickers().catch(() => [] as RawCoinPaprikaTicker[]),
+      ]);
+      const mcapUsd = cpGlobal.market_cap_usd ?? 0;
+      const volUsd = cpGlobal.volume_24h_usd ?? 0;
+      if (mcapUsd > 0) {
+        const btcTicker = tickers.find((t) => t.id === 'btc-bitcoin');
+        const ethTicker = tickers.find((t) => t.id === 'eth-ethereum');
+        const solTicker = tickers.find((t) => t.id === 'sol-solana');
+        const btcDom =
+          cpGlobal.bitcoin_dominance_percentage ??
+          (btcTicker?.quotes?.USD?.market_cap
+            ? (btcTicker.quotes.USD.market_cap / mcapUsd) * 100
+            : 53);
+        const ethDom = ethTicker?.quotes?.USD?.market_cap
+          ? (ethTicker.quotes.USD.market_cap / mcapUsd) * 100
+          : 12;
+        const solDom = solTicker?.quotes?.USD?.market_cap
+          ? (solTicker.quotes.USD.market_cap / mcapUsd) * 100
+          : 3.5;
+        const change24 = cpGlobal.market_cap_change_24h ?? 0;
+        const altSeason = Math.max(5, Math.min(95, Math.round((100 - btcDom) * 1.45 - 20)));
+        const sentiment = Math.max(10, Math.min(95, Math.round(52 + change24 * 4.5)));
+        const sentimentLabel =
+          sentiment >= 75
+            ? 'Extreme Greed'
+            : sentiment >= 58
+              ? 'Greed'
+              : sentiment >= 42
+                ? 'Neutral'
+                : sentiment >= 25
+                  ? 'Fear'
+                  : 'Extreme Fear';
+
+        const btcUsd = btcTicker?.quotes?.USD?.price || 0;
+        const btcEur = btcTicker?.quotes?.EUR?.price || 0;
+        const eurRate = btcUsd > 0 && btcEur > 0 ? btcEur / btcUsd : 0;
+
+        const fallbackGlobal: GlobalMarketData = {
+          active_cryptocurrencies: cpGlobal.cryptocurrencies_number ?? tickers.length,
+          markets: 0,
+          total_market_cap_usd: mcapUsd,
+          total_volume_usd: volUsd,
+          total_market_cap: {
+            usd: mcapUsd,
+            eur: eurRate > 0 ? mcapUsd * eurRate : 0,
+            btc: btcUsd > 0 ? mcapUsd / btcUsd : 0,
+          },
+          total_volume: {
+            usd: volUsd,
+            eur: eurRate > 0 ? volUsd * eurRate : 0,
+            btc: btcUsd > 0 ? volUsd / btcUsd : 0,
+          },
+          market_cap_change_percentage_24h_usd: change24,
+          btc_dominance: Number(btcDom.toFixed(2)),
+          eth_dominance: Number(ethDom.toFixed(2)),
+          sol_dominance: Number(solDom.toFixed(2)),
+          fear_greed_index: sentiment,
+          fear_greed_label: sentimentLabel,
+          alt_season_index: altSeason,
+          updated_at: cpGlobal.last_updated || Math.floor(Date.now() / 1000),
+          source: 'coinpaprika-live',
+        };
+        lastLiveGlobal = fallbackGlobal;
+        return fallbackGlobal;
+      }
+    } catch {
+      // Fall through to PostgreSQL snapshot archive
     }
     const stored = await getLatestStoredMarketSnapshots(15);
     if (stored.length > 0) {
@@ -551,6 +1004,66 @@ export async function getCoinDetail(
       }
     }
 
+    try {
+      const tickers = await fetchCoinPaprikaTickers();
+      const targetLower = coinId.trim().toLowerCase();
+      const paprikaMatch = tickers.find(
+        (t) =>
+          mapPaprikaIdToCoinGeckoId(t) === targetLower ||
+          t.id === targetLower ||
+          t.symbol.toLowerCase() === targetLower
+      );
+      if (paprikaMatch) {
+        const mapped = mapPaprikaTickerToMarketCoin(paprikaMatch, vsCurrency);
+        const usdQ = paprikaMatch.quotes?.USD;
+        if (mapped && usdQ) {
+          const detail: CoinDetail = {
+            id: mapped.id,
+            symbol: mapped.symbol,
+            name: mapped.name,
+            image: mapped.image,
+            description: `${mapped.name} (${mapped.symbol.toUpperCase()}) live market analytics and valuation feed.`,
+            homepage: '',
+            categories: [
+              SOLANA_ECOSYSTEM_FALLBACK_IDS.has(mapped.id) ? 'Solana Ecosystem' : 'Cryptocurrency',
+            ],
+            market_cap_rank: mapped.market_cap_rank,
+            display_currency: vsCurrency,
+            current_price: mapped.current_price,
+            current_price_usd: usdQ.price ?? mapped.current_price,
+            price_change_24h_pct: mapped.price_change_percentage_24h ?? 0,
+            price_change_7d_pct: mapped.price_change_percentage_7d_in_currency ?? 0,
+            price_change_30d_pct: usdQ.percent_change_30d ?? 0,
+            market_cap: mapped.market_cap,
+            market_cap_usd: usdQ.market_cap ?? mapped.market_cap,
+            fdv: mapped.fully_diluted_valuation,
+            fdv_usd:
+              paprikaMatch.max_supply && usdQ.price
+                ? paprikaMatch.max_supply * usdQ.price
+                : null,
+            total_volume: mapped.total_volume,
+            total_volume_usd: usdQ.volume_24h ?? mapped.total_volume,
+            high_24h: mapped.high_24h ?? mapped.current_price,
+            high_24h_usd: Math.max(usdQ.price ?? 0, mapped.high_24h ?? 0),
+            low_24h: mapped.low_24h ?? mapped.current_price,
+            low_24h_usd: Math.min(usdQ.price ?? 0, mapped.low_24h ?? mapped.current_price),
+            circulating_supply: mapped.circulating_supply,
+            total_supply: mapped.total_supply,
+            max_supply: mapped.max_supply,
+            ath: mapped.ath ?? mapped.current_price,
+            ath_usd: usdQ.ath_price ?? mapped.ath ?? mapped.current_price,
+            atl: mapped.atl ?? mapped.current_price,
+            atl_usd: usdQ.price ?? mapped.atl ?? mapped.current_price,
+            watchlist_users: 0,
+          };
+          lastLiveCoinDetails.set(`${coinId}:${vsCurrency}`, detail);
+          return detail;
+        }
+      }
+    } catch {
+      // Fall through to cached / PostgreSQL snapshots
+    }
+
     const fromLive = lastLiveMarkets.find((c) => c.id === coinId);
     const stored = fromLive ? [fromLive] : await getLatestStoredMarketSnapshots(30);
     const match = stored.find((c) => c.id === coinId);
@@ -656,6 +1169,113 @@ export async function getCoinHistory(
       return cachedHist;
     }
 
+    try {
+      const KRAKEN_PAIRS: Record<string, string> = {
+        bitcoin: 'XBTUSD',
+        ethereum: 'ETHUSD',
+        solana: 'SOLUSD',
+        ripple: 'XRPUSD',
+        dogecoin: 'DOGEUSD',
+        cardano: 'ADAUSD',
+        litecoin: 'LTCUSD',
+        polkadot: 'DOTUSD',
+        chainlink: 'LINKUSD',
+        'avalanche-2': 'AVAXUSD',
+        sui: 'SUIUSD',
+        toncoin: 'TONUSD',
+        uniswap: 'UNIUSD',
+        near: 'NEARUSD',
+        aptos: 'APTUSD',
+        aave: 'AAVEUSD',
+        pepe: 'PEPEUSD',
+        arbitrum: 'ARBUSD',
+        optimism: 'OPUSD',
+        'jupiter-exchange-solana': 'JUPUSD',
+        bonk: 'BONKUSD',
+        dogwifcoin: 'WIFUSD',
+        'pyth-network': 'PYTHUSD',
+        orca: 'ORCAUSD',
+        raydium: 'RAYUSD',
+        'render-token': 'RENDERUSD',
+        helium: 'HNTUSD',
+        popcat: 'POPCATUSD',
+        'pudgy-penguins': 'PENGUUSD',
+        'official-trump': 'TRUMPUSD',
+        wormhole: 'WUSD',
+        'jito-governance-token': 'JTOUSD',
+        fartcoin: 'FARTCOINUSD',
+        'shiba-inu': 'SHIBUSD',
+        'bitcoin-cash': 'BCHUSD',
+        stellar: 'XLMUSD',
+        cosmos: 'ATOMUSD',
+        filecoin: 'FILUSD',
+        tron: 'TRXUSD',
+      };
+      const pair = KRAKEN_PAIRS[coinId.trim().toLowerCase()];
+      if (pair) {
+        const daysNum = Number(validDays);
+        const intervalMin = daysNum <= 1 ? 60 : daysNum <= 7 ? 240 : 1440;
+        const sinceSec = Math.floor((Date.now() - daysNum * 86_400_000) / 1000);
+        const krakenUrl = `https://api.kraken.com/0/public/OHLC?pair=${pair}&interval=${intervalMin}&since=${sinceSec}`;
+        const krakenRes = await fetchCoinPaprikaJson<{
+          error?: string[];
+          result?: Record<string, Array<[number, string, string, string, string, string, string, number]>>;
+        }>(krakenUrl, `kraken:ohlc:${pair}:${validDays}`, 60_000);
+        const resultObj = krakenRes.result || {};
+        const seriesKey = Object.keys(resultObj).find((k) => k !== 'last');
+        const rows = seriesKey && Array.isArray(resultObj[seriesKey]) ? resultObj[seriesKey] : [];
+
+        if (rows.length > 0) {
+          let multiplier = 1;
+          if (vsCurrency !== 'usd') {
+            const tickers = await fetchCoinPaprikaTickers().catch(() => [] as RawCoinPaprikaTicker[]);
+            const btcTicker = tickers.find((t) => t.id === 'btc-bitcoin');
+            const btcUsd = btcTicker?.quotes?.USD?.price || 0;
+            const btcEur = btcTicker?.quotes?.EUR?.price || 0;
+            if (vsCurrency === 'eur' && btcUsd > 0 && btcEur > 0) {
+              multiplier = btcEur / btcUsd;
+            } else if (vsCurrency === 'btc' && btcUsd > 0) {
+              multiplier = 1 / btcUsd;
+            }
+          }
+
+          const step = Math.max(1, Math.floor(rows.length / 72));
+          const points: CoinHistoryPoint[] = [];
+          for (let i = 0; i < rows.length; i += step) {
+            const [tsSec, openStr, highStr, lowStr, closeStr, , volStr] = rows[i];
+            const ts = tsSec * 1000;
+            const open = Number(openStr) * multiplier;
+            const high = Number(highStr) * multiplier;
+            const low = Number(lowStr) * multiplier;
+            const close = Number(closeStr) * multiplier;
+            const volume = Number(volStr) * close;
+            const d = new Date(ts);
+            const dateLabel =
+              validDays === '1'
+                ? d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
+                : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+            points.push({
+              timestamp: ts,
+              dateLabel,
+              price: close,
+              volume: Number.isFinite(volume) ? volume : 0,
+              marketCap: 0,
+              open,
+              close,
+              high,
+              low,
+            });
+          }
+          if (points.length > 0) {
+            lastLiveCoinHistory.set(histKey, points);
+            return points;
+          }
+        }
+      }
+    } catch {
+      // Fall through to sparkline fallback
+    }
+
     const fromLive = lastLiveMarkets.find((c) => c.id === coinId);
     if (fromLive?.sparkline_in_7d?.price && fromLive.sparkline_in_7d.price.length > 1) {
       const arr = fromLive.sparkline_in_7d.price;
@@ -721,6 +1341,36 @@ export async function getSimplePrices(
     return { prices: result, source: cached ? 'coingecko-cached' : 'coingecko-live' };
   } catch {
     const result: Record<string, LivePriceTick> = {};
+    try {
+      const tickers = await fetchCoinPaprikaTickers();
+      const byCgId = new Map<string, RawCoinPaprikaTicker>();
+      for (const t of tickers) {
+        byCgId.set(mapPaprikaIdToCoinGeckoId(t), t);
+      }
+      for (const id of uniqueIds) {
+        const match = byCgId.get(id);
+        const usd = match?.quotes?.USD;
+        if (match && usd && typeof usd.price === 'number') {
+          const tick: LivePriceTick = {
+            coinId: id,
+            symbol: match.symbol.toUpperCase(),
+            priceUsd: usd.price,
+            priceEur: match.quotes?.EUR?.price,
+            priceBtc: match.quotes?.BTC?.price,
+            change24hPct: usd.percent_change_24h ?? 0,
+            updatedAt: Date.now(),
+          };
+          result[id] = tick;
+          lastLiveSimplePrices[id] = tick;
+        }
+      }
+      if (Object.keys(result).length > 0) {
+        return { prices: result, source: 'coinpaprika-live' };
+      }
+    } catch {
+      // Fall through to in-memory cache
+    }
+
     for (const id of uniqueIds) {
       if (lastLiveSimplePrices[id]) {
         result[id] = lastLiveSimplePrices[id];
@@ -779,6 +1429,34 @@ export async function searchCoinGecko(query: string): Promise<{
     };
   } catch {
     const lower = q.toLowerCase();
+    try {
+      const tickers = await fetchCoinPaprikaTickers();
+      const cpMatches = tickers
+        .filter(
+          (t) =>
+            t.name.toLowerCase().includes(lower) ||
+            t.symbol.toLowerCase().includes(lower) ||
+            mapPaprikaIdToCoinGeckoId(t).includes(lower)
+        )
+        .slice(0, 12)
+        .map((t) => {
+          const logo = `https://static.coinpaprika.com/coin/${encodeURIComponent(t.id)}/logo.png`;
+          return {
+            id: mapPaprikaIdToCoinGeckoId(t),
+            name: t.name,
+            symbol: t.symbol.toUpperCase(),
+            market_cap_rank: t.rank || null,
+            thumb: logo,
+            large: logo,
+          };
+        });
+      if (cpMatches.length > 0) {
+        return { coins: cpMatches, source: 'coinpaprika-live' };
+      }
+    } catch {
+      // Fall through to cached markets
+    }
+
     const matches = lastLiveMarkets
       .filter((c) => c.name.toLowerCase().includes(lower) || c.symbol.toLowerCase().includes(lower))
       .slice(0, 12)
@@ -932,6 +1610,127 @@ export async function getMarketCategories(): Promise<{
 
     return { categories, source: cached ? 'coingecko-cached' : 'coingecko-live' };
   } catch {
+    try {
+      const tickers = await fetchCoinPaprikaTickers();
+      const mapped = tickers
+        .map((t) => mapPaprikaTickerToMarketCoin(t, 'usd'))
+        .filter((c): c is MarketCoin => c !== null && c.market_cap > 0);
+
+      if (mapped.length > 0) {
+        const sectorBuckets: Array<{
+          id: string;
+          name: string;
+          match: (c: MarketCoin) => boolean;
+        }> = [
+          {
+            id: 'layer-1',
+            name: 'Layer 1 (L1)',
+            match: (c) =>
+              [
+                'bitcoin',
+                'ethereum',
+                'solana',
+                'binancecoin',
+                'ripple',
+                'cardano',
+                'tron',
+                'avalanche-2',
+                'sui',
+                'toncoin',
+                'polkadot',
+                'near',
+                'aptos',
+              ].includes(c.id),
+          },
+          {
+            id: 'solana-ecosystem',
+            name: 'Solana Ecosystem',
+            match: (c) => SOLANA_ECOSYSTEM_FALLBACK_IDS.has(c.id) && !NON_NARRATIVE_EXCLUDE.has(c.id),
+          },
+          {
+            id: 'stablecoins',
+            name: 'Stablecoins',
+            match: (c) => ['tether', 'usd-coin', 'dai', 'paypal-usd', 'euro-coin'].includes(c.id),
+          },
+          {
+            id: 'decentralized-finance-defi',
+            name: 'DeFi & Lending',
+            match: (c) =>
+              [
+                'uniswap',
+                'aave',
+                'chainlink',
+                'jupiter-exchange-solana',
+                'raydium',
+                'orca',
+                'ethena',
+                'lido-dao',
+                'maker',
+                'kamino',
+                'drift-protocol',
+                'injective-protocol',
+              ].includes(c.id),
+          },
+          {
+            id: 'meme-token',
+            name: 'Meme Ecosystem',
+            match: (c) =>
+              [
+                'dogecoin',
+                'shiba-inu',
+                'pepe',
+                'bonk',
+                'dogwifcoin',
+                'popcat',
+                'pudgy-penguins',
+                'official-trump',
+                'fartcoin',
+                'pump-fun',
+              ].includes(c.id),
+          },
+          {
+            id: 'artificial-intelligence',
+            name: 'AI & DePIN Compute',
+            match: (c) =>
+              ['render-token', 'helium', 'akash-network', 'arweave', 'grass', 'io', 'ai16z'].includes(
+                c.id
+              ),
+          },
+        ];
+
+        const nowIso = new Date().toISOString();
+        const categories: MarketCategory[] = sectorBuckets
+          .map((bucket) => {
+            const members = mapped.filter(bucket.match);
+            const totalCap = members.reduce((s, c) => s + c.market_cap, 0);
+            const totalVol = members.reduce((s, c) => s + c.total_volume, 0);
+            const weightedChg =
+              totalCap > 0
+                ? members.reduce(
+                    (s, c) => s + c.market_cap * (c.price_change_percentage_24h ?? 0),
+                    0
+                  ) / totalCap
+                : 0;
+            return {
+              id: bucket.id,
+              name: bucket.name,
+              marketCap: totalCap,
+              marketCapChange24h: Number(weightedChg.toFixed(2)),
+              volume24h: totalVol,
+              topCoins: members.slice(0, 3).map((c) => c.image).filter(Boolean),
+              updatedAt: nowIso,
+            };
+          })
+          .filter((c) => c.marketCap > 0)
+          .sort((a, b) => b.marketCap - a.marketCap);
+
+        if (categories.length > 0) {
+          return { categories, source: 'coinpaprika-live' };
+        }
+      }
+    } catch {
+      // Fall through to unavailable
+    }
     return { categories: [], source: 'unavailable' };
   }
 }
