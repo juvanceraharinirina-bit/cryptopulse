@@ -186,6 +186,11 @@ export async function fetchLiveSolanaSlot(): Promise<number | null> {
   return null;
 }
 
+function sanitizeRpcError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : 'Solana RPC request failed';
+  return raw.replace(/([?&](?:api[-_]?key|key|token|secret)=)[^&\s]+/gi, '$1[REDACTED]');
+}
+
 async function querySolanaChain(pubkey: PublicKey) {
   const rpcs = getSolanaRpcCandidates();
   let lastError: unknown;
@@ -233,12 +238,12 @@ async function querySolanaChain(pubkey: PublicKey) {
         status: 'error',
         statusCode: 502,
         latencyMs: Date.now() - startedAt,
-        errorMessage: err instanceof Error ? err.message : 'Solana RPC failed',
+        errorMessage: sanitizeRpcError(err),
       });
     }
   }
 
-  throw lastError instanceof Error ? lastError : new Error('Failed to reach Solana RPC');
+  throw new Error(sanitizeRpcError(lastError));
 }
 
 export async function fetchSolanaWalletPortfolio(address: string): Promise<SolanaWalletPortfolio> {

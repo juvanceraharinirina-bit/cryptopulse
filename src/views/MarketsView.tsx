@@ -67,9 +67,9 @@ export const MarketsView: React.FC<MarketsViewProps> = ({
     let filtered = q
       ? coins.filter(
           (c) =>
-            c.name.toLowerCase().includes(q) ||
-            c.symbol.toLowerCase().includes(q) ||
-            c.id.toLowerCase().includes(q)
+            (c.name || '').toLowerCase().includes(q) ||
+            (c.symbol || '').toLowerCase().includes(q) ||
+            (c.id || '').toLowerCase().includes(q)
         )
       : coins;
 

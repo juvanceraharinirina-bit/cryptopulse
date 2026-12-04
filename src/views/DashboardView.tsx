@@ -76,13 +76,6 @@ const SOLANA_IDS = new Set([
   'pump-fun',
 ]);
 
-const QUICK_INSPECT_PRESETS = [
-  { label: 'JUP', query: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN' },
-  { label: 'BONK', query: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263' },
-  { label: 'RAY', query: '4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R' },
-  { label: 'WIF', query: 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm' },
-];
-
 export const DashboardView: React.FC<DashboardViewProps> = ({
   coins,
   globalData,
@@ -167,9 +160,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       .finally(() => setSurvivalLoading(false));
   }
 
+  const liveQuickTokens = useMemo(() => {
+    const seen = new Set<string>();
+    const out: Array<{ label: string; query: string }> = [];
+    for (const token of survival?.tokens || []) {
+      const sym = (token.baseTokenSymbol || '').trim().toUpperCase();
+      const mint = (token.baseTokenMint || '').trim();
+      if (!sym || !mint || seen.has(sym)) continue;
+      seen.add(sym);
+      out.push({ label: sym, query: mint });
+      if (out.length >= 4) break;
+    }
+    return out;
+  }, [survival]);
+
   function handleQuickDiagnose(e: React.FormEvent): void {
     e.preventDefault();
-    const target = inspectInput.trim() || QUICK_INSPECT_PRESETS[0].query;
+    const target = inspectInput.trim() || liveQuickTokens[0]?.query || '';
+    if (!target) return;
     onInspectSolanaToken(target);
   }
 
@@ -199,10 +207,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     if (q) {
       list = list.filter(
         (t) =>
-          t.name.toLowerCase().includes(q) ||
-          t.baseTokenSymbol.toLowerCase().includes(q) ||
-          t.baseTokenMint.toLowerCase().includes(q) ||
-          t.dex.toLowerCase().includes(q)
+          (t.name || '').toLowerCase().includes(q) ||
+          (t.baseTokenSymbol || '').toLowerCase().includes(q) ||
+          (t.baseTokenMint || '').toLowerCase().includes(q) ||
+          (t.dex || '').toLowerCase().includes(q)
       );
     }
     return list;
@@ -212,7 +220,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     let list = coins;
     if (tableScope === 'solana') {
       list = list.filter(
-        (c) => SOLANA_IDS.has(c.id) || c.name.toLowerCase().includes('solana')
+        (c) => SOLANA_IDS.has(c.id) || (c.name || '').toLowerCase().includes('solana')
       );
     } else if (tableScope === 'watchlist') {
       list = list.filter((c) => watchlist.includes(c.id));
@@ -220,7 +228,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const q = tableSearch.trim().toLowerCase();
     if (q) {
       list = list.filter(
-        (c) => c.name.toLowerCase().includes(q) || c.symbol.toLowerCase().includes(q)
+        (c) =>
+          (c.name || '').toLowerCase().includes(q) ||
+          (c.symbol || '').toLowerCase().includes(q)
       );
     }
     return list;
@@ -284,19 +294,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </button>
               </form>
 
-              <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                <span>Quick check:</span>
-                {QUICK_INSPECT_PRESETS.map((preset) => (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() => onInspectSolanaToken(preset.query)}
-                    className="px-2 py-0.5 rounded-md font-mono font-medium bg-slate-100 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-blue-500/60 hover:text-blue-500 transition-colors whitespace-nowrap"
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
+              {liveQuickTokens.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                  <span>Live tokens:</span>
+                  {liveQuickTokens.map((token) => (
+                    <button
+                      key={token.query}
+                      type="button"
+                      onClick={() => onInspectSolanaToken(token.query)}
+                      className="px-2 py-0.5 rounded-md font-mono font-medium bg-slate-100 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-blue-500/60 hover:text-blue-500 transition-colors whitespace-nowrap"
+                    >
+                      {token.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </section>

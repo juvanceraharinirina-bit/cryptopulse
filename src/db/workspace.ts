@@ -702,9 +702,19 @@ export async function getStoredAdminCredential(): Promise<{
   }
 }
 
-export async function saveAdminCredential(passwordHash: string, passwordSalt: string): Promise<void> {
+export async function saveAdminCredential(
+  passwordHash: string,
+  passwordSalt: string
+): Promise<boolean> {
   try {
-    await db.insert(adminCredentials).values({ passwordHash, passwordSalt });
+    return await db.transaction(async (tx) => {
+      const existing = await tx.select({ id: adminCredentials.id }).from(adminCredentials).limit(1);
+      if (existing.length > 0) {
+        return false;
+      }
+      await tx.insert(adminCredentials).values({ passwordHash, passwordSalt });
+      return true;
+    });
   } catch (error) {
     console.error('Database query failed (saveAdminCredential):', error);
     throw new Error('Database query failed. Please try again later.', { cause: error });

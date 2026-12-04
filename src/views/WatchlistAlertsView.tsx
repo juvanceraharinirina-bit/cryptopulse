@@ -122,7 +122,7 @@ export const WatchlistAlertsView: React.FC<WatchlistAlertsViewProps> = ({
   const watchlistPerfData = useMemo(
     () =>
       watchlistedCoins.map((c) => ({
-        symbol: c.symbol.toUpperCase(),
+        symbol: (c.symbol || '').toUpperCase(),
         change24h: Number((c.price_change_percentage_24h ?? 0).toFixed(2)),
         change7d: Number(
           (c.price_change_percentage_7d_in_currency ?? c.price_change_percentage_24h ?? 0).toFixed(2)
@@ -193,7 +193,7 @@ export const WatchlistAlertsView: React.FC<WatchlistAlertsViewProps> = ({
     try {
       await onCreateAlert({
         coinId: selectedAlertCoin.id,
-        symbol: selectedAlertCoin.symbol.toUpperCase(),
+        symbol: (selectedAlertCoin.symbol || '').toUpperCase(),
         name: selectedAlertCoin.name,
         targetPrice: num,
         currency,
@@ -245,7 +245,7 @@ export const WatchlistAlertsView: React.FC<WatchlistAlertsViewProps> = ({
               >
                 {availableToWatch.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.name} ({c.symbol.toUpperCase()})
+                    {c.name} ({(c.symbol || '').toUpperCase()})
                   </option>
                 ))}
               </select>
@@ -522,7 +522,7 @@ export const WatchlistAlertsView: React.FC<WatchlistAlertsViewProps> = ({
             >
               {coins.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name} ({c.symbol.toUpperCase()})
+                  {c.name} ({(c.symbol || '').toUpperCase()})
                 </option>
               ))}
             </select>
@@ -530,7 +530,7 @@ export const WatchlistAlertsView: React.FC<WatchlistAlertsViewProps> = ({
 
           <div>
             <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
-              Target Price ({currency.toUpperCase()})
+              Target Price ({(currency || 'usd').toUpperCase()})
             </label>
             <div className="relative">
               <input
@@ -545,7 +545,7 @@ export const WatchlistAlertsView: React.FC<WatchlistAlertsViewProps> = ({
                 className="w-full pl-3.5 pr-14 py-2.5 text-base font-mono font-semibold rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
               />
               <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-mono font-semibold text-slate-400 pointer-events-none">
-                {currency.toUpperCase()}
+                {(currency || 'usd').toUpperCase()}
               </span>
             </div>
 
@@ -619,7 +619,7 @@ export const WatchlistAlertsView: React.FC<WatchlistAlertsViewProps> = ({
               <span className="font-medium text-slate-700 dark:text-slate-200">
                 {frequency === 'ONE_TIME' ? 'one-time' : 'repeat'}
               </span>{' '}
-              notification when the price of 1 {selectedAlertCoin.symbol.toUpperCase()}{' '}
+              notification when the price of 1 {(selectedAlertCoin.symbol || '').toUpperCase()}{' '}
               {condition === 'ABOVE' ? 'rises above' : 'drops below'}{' '}
               <span className="font-mono font-semibold text-slate-900 dark:text-white">
                 {formatCurrency(effectiveTarget, currency)}

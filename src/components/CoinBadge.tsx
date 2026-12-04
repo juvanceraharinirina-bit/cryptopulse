@@ -1,4 +1,5 @@
 import React, { useId, useState } from 'react';
+import { sanitizeMediaUrl } from '../utils/safeUrl';
 
 interface CoinLogoProps {
   src?: string;
@@ -21,22 +22,24 @@ export const CoinLogo: React.FC<CoinLogoProps> = ({ src, symbol, name, size = 'm
   const dims =
     size === 'sm' ? 'w-6 h-6 text-[10px]' : size === 'lg' ? 'w-10 h-10 text-sm' : 'w-8 h-8 text-xs';
 
-  const colorClass = PALETTES[symbol.charCodeAt(0) % PALETTES.length];
+  const safeSymbol = (symbol || '?').trim() || '?';
+  const colorClass = PALETTES[safeSymbol.charCodeAt(0) % PALETTES.length];
+  const safeSrc = sanitizeMediaUrl(src);
 
-  if (!src || failed) {
+  if (!safeSrc || failed) {
     return (
       <span
         className={`${dims} ${colorClass} inline-flex items-center justify-center rounded-full border font-mono font-semibold uppercase shrink-0`}
-        aria-label={name || symbol}
+        aria-label={name || safeSymbol}
       >
-        {symbol.slice(0, 3)}
+        {safeSymbol.slice(0, 3)}
       </span>
     );
   }
 
   return (
     <img
-      src={src}
+      src={safeSrc}
       alt={name || symbol}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}

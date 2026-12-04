@@ -8,6 +8,7 @@ import {
   playAlertChime,
   requestBrowserNotificationPermission,
 } from '../utils/alertFeedback';
+import { sanitizeHrefUrl, sanitizeMediaUrl } from '../utils/safeUrl';
 
 interface SettingsViewProps {
   profile: UserProfile;
@@ -40,9 +41,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
+  const [saveError, setSaveError] = useState('');
   const [desktopPermission, setDesktopPermission] = useState(() =>
     getBrowserNotificationPermission()
   );
+  const safeAvatarUrl = sanitizeMediaUrl(profile.avatarUrl);
 
   useEffect(() => {
     setFirstName(profile.firstName);
@@ -64,8 +67,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       onOpenAuthModal();
       return;
     }
+    const cleanGithub = githubUrl.trim();
+    const cleanSuperteam = superteamUrl.trim();
+    if (cleanGithub && (!cleanGithub.startsWith('https://') || !sanitizeHrefUrl(cleanGithub))) {
+      setSaveError('GitHub URL must be a valid https:// link.');
+      return;
+    }
+    if (cleanSuperteam && (!cleanSuperteam.startsWith('https://') || !sanitizeHrefUrl(cleanSuperteam))) {
+      setSaveError('Superteam Earn URL must be a valid https:// link.');
+      return;
+    }
+
     setSaving(true);
     setSavedMsg('');
+    setSaveError('');
     try {
       await onSaveProfile({
         firstName,
@@ -74,14 +89,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         defaultCurrency,
         defaultLanguage,
         xHandle,
-        githubUrl,
-        superteamUrl,
+        githubUrl: cleanGithub,
+        superteamUrl: cleanSuperteam,
         bio,
         notificationsEnabled,
         soundEnabled,
       });
       setSavedMsg('Profile preferences saved.');
       setTimeout(() => setSavedMsg(''), 3000);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Unable to save profile preferences.');
     } finally {
       setSaving(false);
     }
@@ -98,9 +115,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           >
           <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-slate-100 dark:border-slate-800/80">
             <div className="flex items-center gap-4">
-              {profile.avatarUrl ? (
+              {safeAvatarUrl ? (
                 <img
-                  src={profile.avatarUrl}
+                  src={safeAvatarUrl}
                   alt={`${profile.firstName} ${profile.lastName}`.trim()}
                   referrerPolicy="no-referrer"
                   className="w-16 h-16 rounded-full object-cover border border-slate-200 dark:border-slate-700 bg-slate-800"
@@ -273,13 +290,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <div className="flex items-center justify-between gap-4 pt-2">
-            <span className="text-xs text-emerald-500 font-medium flex items-center gap-1">
-              {savedMsg && (
+            <span className={`text-xs font-medium flex items-center gap-1 ${saveError ? 'text-rose-500' : 'text-emerald-500'}`}>
+              {saveError ? (
+                saveError
+              ) : savedMsg ? (
                 <>
                   <Check className="w-3.5 h-3.5" />
                   {savedMsg}
                 </>
-              )}
+              ) : null}
             </span>
             <button
               type="submit"

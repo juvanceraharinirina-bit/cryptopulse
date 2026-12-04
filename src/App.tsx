@@ -61,6 +61,7 @@ import {
 } from './types/crypto';
 import { playAlertChime, showBrowserNotification } from './utils/alertFeedback';
 import { formatCurrency, formatRelativeTime, shortenAddress } from './utils/formatters';
+import { sanitizeMediaUrl } from './utils/safeUrl';
 import { AnalyticsView } from './views/AnalyticsView';
 import { DashboardView } from './views/DashboardView';
 import { MarketInsightsView } from './views/MarketInsightsView';
@@ -163,9 +164,7 @@ export default function App() {
   const [category, setCategory] = useState('all');
   const [currency, setCurrency] = useState<CurrencyCode>('usd');
   const [selectedCoinId, setSelectedCoinId] = useState('solana');
-  const [inspectedTokenQuery, setInspectedTokenQuery] = useState(
-    'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN'
-  );
+  const [inspectedTokenQuery, setInspectedTokenQuery] = useState('');
   const [priceFlashes, setPriceFlashes] = useState<Record<string, 'up' | 'down'>>({});
 
   // User Workspace State
@@ -831,7 +830,11 @@ export default function App() {
       }));
     }
     const local = allKnownCoins
-      .filter((c) => c.name.toLowerCase().includes(q) || c.symbol.toLowerCase().includes(q))
+      .filter(
+        (c) =>
+          (c.name || '').toLowerCase().includes(q) ||
+          (c.symbol || '').toLowerCase().includes(q)
+      )
       .slice(0, 6)
       .map((c) => ({
         id: c.id,
@@ -888,10 +891,15 @@ export default function App() {
               globalData={globalData}
               currency={currency}
               solanaSlot={solanaSlot}
+              priceFlashes={priceFlashes}
               theme={theme}
               initialSection={showcaseSection}
               onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
               onEnterTerminal={enterTerminal}
+              onInspectSolanaToken={(queryOrMint) => {
+                setInspectedTokenQuery(queryOrMint);
+                enterTerminal('analytics');
+              }}
               onSectionChange={(next) => {
                 setShowcaseSection(next);
                 window.history.replaceState(null, '', next === 'admin' ? '#admin' : '#vitrine');
@@ -1422,7 +1430,7 @@ export default function App() {
                     className="sm:hidden h-8 px-1.5 text-xs font-mono font-medium uppercase text-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0"
                   >
                     {CURRENCY_OPTIONS.find((o) => o.code === currency)?.symbol}{' '}
-                    {currency.toUpperCase()}
+                    {(currency || 'usd').toUpperCase()}
                   </button>
 
                   {/* Real WebSocket Streaming Status + Animated 3-Dot Sync Indicator */}
@@ -1629,9 +1637,9 @@ export default function App() {
                         onClick={() => setAccountMenuOpen((v) => !v)}
                         className="btn-secondary h-10 pl-2 pr-3 rounded-xl"
                       >
-                        {profile.avatarUrl ? (
+                        {sanitizeMediaUrl(profile.avatarUrl) ? (
                           <img
-                            src={profile.avatarUrl}
+                            src={sanitizeMediaUrl(profile.avatarUrl)}
                             alt={profile.firstName}
                             referrerPolicy="no-referrer"
                             className="w-6 h-6 rounded-lg object-cover"

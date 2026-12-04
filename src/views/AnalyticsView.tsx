@@ -68,18 +68,10 @@ interface AnalyticsViewProps {
 
 const COMPARE_COLORS = ['#3B82F6', '#10B981', '#F59E0B', '#A855F7'];
 
-const VITALITY_PRESETS = [
-  { label: 'JUP', query: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN' },
-  { label: 'BONK', query: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263' },
-  { label: 'RAY', query: '4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R' },
-  { label: 'WIF', query: 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm' },
-  { label: 'PYTH', query: 'HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3' },
-];
-
 export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   coins,
   selectedCoinId,
-  inspectedTokenQuery = 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN',
+  inspectedTokenQuery = '',
   defaultLanguage = 'English',
   watchlist,
   currency,
@@ -97,7 +89,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   // Solana Token Vitality & Lifecycle Inspector state
   const [vitalityInput, setVitalityInput] = useState(inspectedTokenQuery);
   const [vitalityReport, setVitalityReport] = useState<SolanaTokenVitalityReport | null>(null);
-  const [vitalityLoading, setVitalityLoading] = useState(true);
+  const [vitalityLoading, setVitalityLoading] = useState(Boolean(inspectedTokenQuery.trim()));
   const [vitalityError, setVitalityError] = useState('');
   const [aiVerdict, setAiVerdict] = useState<{
     verdictHeadline: string;
@@ -172,7 +164,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   }
 
   useEffect(() => {
-    runVitalityDiagnostic(inspectedTokenQuery, false);
+    if (inspectedTokenQuery.trim()) {
+      runVitalityDiagnostic(inspectedTokenQuery, false);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inspectedTokenQuery]);
 
@@ -332,6 +326,39 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     loadSurvival(false);
   }, []);
 
+  const liveVitalityTokens = useMemo(() => {
+    const seen = new Set<string>();
+    const out: Array<{ label: string; query: string }> = [];
+    for (const pool of pools) {
+      const sym = (pool.baseTokenSymbol || '').trim().toUpperCase();
+      const mint = (pool.baseTokenMint || '').trim();
+      if (!sym || !mint || seen.has(sym)) continue;
+      seen.add(sym);
+      out.push({ label: sym, query: mint });
+      if (out.length >= 5) break;
+    }
+    if (out.length < 5) {
+      for (const token of survival?.tokens || []) {
+        const sym = (token.baseTokenSymbol || '').trim().toUpperCase();
+        const mint = (token.baseTokenMint || '').trim();
+        if (!sym || !mint || seen.has(sym)) continue;
+        seen.add(sym);
+        out.push({ label: sym, query: mint });
+        if (out.length >= 5) break;
+      }
+    }
+    return out;
+  }, [pools, survival]);
+
+  useEffect(() => {
+    if (inspectedTokenQuery.trim() || vitalityReport || vitalityLoading) return;
+    const firstLiveQuery = liveVitalityTokens[0]?.query;
+    if (firstLiveQuery) {
+      runVitalityDiagnostic(firstLiveQuery, false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveVitalityTokens, inspectedTokenQuery, vitalityReport, vitalityLoading]);
+
   const filteredSurvivalTokens = useMemo(() => {
     const list = survival?.tokens || [];
     if (survivalFilter === 'all') return list;
@@ -445,23 +472,25 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             </form>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-            <span>Mainnet Solana tokens:</span>
-            {VITALITY_PRESETS.map((preset) => (
-              <button
-                key={preset.label}
-                type="button"
-                onClick={() => runVitalityDiagnostic(preset.query, false)}
-                className={`px-2.5 py-1 rounded-lg font-mono text-[11px] border transition-colors ${
-                  vitalityReport?.symbol.toUpperCase() === preset.label
-                    ? 'bg-blue-600/15 border-blue-500/50 text-blue-500 font-semibold'
-                    : 'bg-slate-50 dark:bg-[#0B0E14] border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-blue-500/50'
-                }`}
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
+          {liveVitalityTokens.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <span>Live Solana DEX tokens:</span>
+              {liveVitalityTokens.map((token) => (
+                <button
+                  key={token.query}
+                  type="button"
+                  onClick={() => runVitalityDiagnostic(token.query, false)}
+                  className={`px-2.5 py-1 rounded-lg font-mono text-[11px] border transition-colors ${
+                    (vitalityReport?.symbol || '').toUpperCase() === token.label
+                      ? 'bg-blue-600/15 border-blue-500/50 text-blue-500 font-semibold'
+                      : 'bg-slate-50 dark:bg-[#0B0E14] border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-blue-500/50'
+                  }`}
+                >
+                  {token.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           {vitalityLoading ? (
             <div className="py-10 flex items-center justify-center gap-2.5 text-xs text-slate-500">
@@ -680,25 +709,14 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             >
               {coins.map((c) => (
                 <option key={c.id} value={c.id}>
-                  #{c.market_cap_rank} {c.name} ({c.symbol.toUpperCase()})
+                  #{c.market_cap_rank ?? '—'} {c.name} ({(c.symbol || '').toUpperCase()})
                 </option>
               ))}
             </select>
 
             <div className="hidden sm:flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#12161F] border border-slate-200 dark:border-slate-800">
-              {[
-                'solana',
-                'jupiter-exchange-solana',
-                'raydium',
-                'orca',
-                'bonk',
-                'dogwifcoin',
-                'pyth-network',
-                'bitcoin',
-                'ethereum',
-              ].map((id) => {
-                const found = coins.find((c) => c.id === id);
-                if (!found) return null;
+              {coins.slice(0, 8).map((found) => {
+                const id = found.id;
                 const active = selectedCoinId === id;
                 return (
                   <button
@@ -1308,7 +1326,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                     .slice(0, 40)
                     .map((c) => (
                       <option key={c.id} value={c.id}>
-                        {c.symbol.toUpperCase()} — {c.name}
+                        {(c.symbol || '').toUpperCase()} — {c.name}
                       </option>
                     ))}
                 </select>

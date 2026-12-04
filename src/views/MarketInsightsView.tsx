@@ -208,7 +208,7 @@ export const MarketInsightsView: React.FC<MarketInsightsViewProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="rounded-xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800/90 p-4">
             <div className="text-xs text-slate-500 dark:text-slate-400">
-              Market Breadth ({horizon.toUpperCase()})
+              Market Breadth ({(horizon || '24h').toUpperCase()})
             </div>
             <div className="mt-2 flex items-baseline gap-2 font-mono font-bold tabular-nums text-lg">
               <span className="text-emerald-500">{breadth.advancing} Up</span>
@@ -574,7 +574,7 @@ export const MarketInsightsView: React.FC<MarketInsightsViewProps> = ({
             <div className="flex items-center justify-between mb-3.5">
               <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-white flex items-center gap-2">
                 <TrendingUp className="w-4 h-4 text-emerald-500" />
-                <span>Significant Gainers ({horizon.toUpperCase()})</span>
+                <span>Significant Gainers ({(horizon || '24h').toUpperCase()})</span>
               </h2>
               <span className="text-[11px] font-mono text-emerald-500">Top 5 Outperformers</span>
             </div>
@@ -621,7 +621,7 @@ export const MarketInsightsView: React.FC<MarketInsightsViewProps> = ({
             <div className="flex items-center justify-between mb-3.5">
               <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-white flex items-center gap-2">
                 <TrendingDown className="w-4 h-4 text-rose-500" />
-                <span>Significant Drawdowns ({horizon.toUpperCase()})</span>
+                <span>Significant Drawdowns ({(horizon || '24h').toUpperCase()})</span>
               </h2>
               <span className="text-[11px] font-mono text-rose-500">Top 5 Laggards</span>
             </div>

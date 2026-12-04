@@ -272,7 +272,7 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
               {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
             </button>
             <a
-              href={`https://solscan.io/account/${activeWallet.address}`}
+              href={`https://solscan.io/account/${encodeURIComponent(activeWallet.address)}`}
               target="_blank"
               rel="noopener noreferrer"
               title="View on Solscan"
@@ -482,7 +482,7 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
                   <tr className="border-b border-slate-200 dark:border-slate-800/80 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     <th className="py-3 pl-5 pr-3">Value / Token</th>
                     <th className="py-3 px-3 text-right">Amount</th>
-                    <th className="py-3 px-3 text-right">Price ({currency.toUpperCase()})</th>
+                    <th className="py-3 px-3 text-right">Price ({(currency || 'usd').toUpperCase()})</th>
                     <th className="py-3 px-3 text-right hidden sm:table-cell">1H</th>
                     <th className="py-3 px-3 text-right">24H</th>
                     <th className="py-3 pl-2 pr-5 text-right">Visibility</th>
@@ -646,7 +646,7 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
                         </div>
                       </div>
                       <a
-                        href={`https://solscan.io/tx/${tx.signature}`}
+                        href={`https://solscan.io/tx/${encodeURIComponent(tx.signature)}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 text-blue-500 hover:text-blue-400 font-medium shrink-0"

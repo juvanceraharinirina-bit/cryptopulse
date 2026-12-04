@@ -1,14 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, ArrowUpRight, Moon, ShieldCheck, Sun } from 'lucide-react';
-import { CoinGeckoAttribution, CoinLogo } from '../components/CoinBadge';
+import { ArrowRight, ArrowUpRight, Moon, Search, ShieldCheck, Sun } from 'lucide-react';
+import { CoinLogo, MiniSparkline } from '../components/CoinBadge';
 import { MotionSection } from '../components/MotionPrimitives';
 import { api } from '../services/api';
 import {
+  AiMarketReport,
   AppTab,
   CurrencyCode,
   GlobalMarketData,
   MarketCoin,
   SolanaNarrativesResponse,
+  SolanaPool,
   TokenSurvivalSummary,
 } from '../types/crypto';
 import { formatCompactCurrency, formatCurrency, formatPercent } from '../utils/formatters';
@@ -19,10 +21,12 @@ interface ShowcaseViewProps {
   globalData: GlobalMarketData | null;
   currency: CurrencyCode;
   solanaSlot: number | null;
+  priceFlashes?: Record<string, 'up' | 'down'>;
   theme: 'dark' | 'light';
   initialSection?: 'home' | 'admin';
   onToggleTheme: () => void;
   onEnterTerminal: (tab?: AppTab, coinId?: string) => void;
+  onInspectSolanaToken?: (queryOrMint: string) => void;
   onSectionChange?: (section: 'home' | 'admin') => void;
 }
 
@@ -31,16 +35,23 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
   globalData,
   currency,
   solanaSlot,
+  priceFlashes = {},
   theme,
   initialSection = 'home',
   onToggleTheme,
   onEnterTerminal,
+  onInspectSolanaToken,
   onSectionChange,
 }) => {
   const [section, setSection] = useState<'home' | 'admin'>(initialSection);
   const [heroImageError, setHeroImageError] = useState(false);
   const [survival, setSurvival] = useState<TokenSurvivalSummary | null>(null);
   const [narratives, setNarratives] = useState<SolanaNarrativesResponse | null>(null);
+  const [pools, setPools] = useState<SolanaPool[]>([]);
+  const [poolsLoading, setPoolsLoading] = useState(true);
+  const [dailyReport, setDailyReport] = useState<AiMarketReport | null>(null);
+  const [feedTab, setFeedTab] = useState<'markets' | 'pools'>('markets');
+  const [vitalityQuickQuery, setVitalityQuickQuery] = useState('');
 
   useEffect(() => {
     setSection(initialSection);
@@ -48,6 +59,7 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
 
   useEffect(() => {
     let cancelled = false;
+
     api
       .getSolanaSurvival(false)
       .then((res) => {
@@ -56,6 +68,7 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
       .catch(() => {
         // Non-fatal
       });
+
     api
       .getSolanaNarratives()
       .then((res) => {
@@ -64,6 +77,29 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
       .catch(() => {
         // Non-fatal
       });
+
+    setPoolsLoading(true);
+    api
+      .getSolanaPools('trending')
+      .then((res) => {
+        if (!cancelled) setPools(res.pools || []);
+      })
+      .catch(() => {
+        if (!cancelled) setPools([]);
+      })
+      .finally(() => {
+        if (!cancelled) setPoolsLoading(false);
+      });
+
+    api
+      .getDailyIntelligence('English')
+      .then((res) => {
+        if (!cancelled) setDailyReport(res.todayReport || res.recentDaily?.[0] || null);
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+
     return () => {
       cancelled = true;
     };
@@ -81,7 +117,22 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
     }
   }
 
-  const featuredCoins = useMemo(() => coins.slice(0, 6), [coins]);
+  function handleQuickInspectSubmit(e: React.FormEvent): void {
+    e.preventDefault();
+    const cleaned = vitalityQuickQuery.trim();
+    if (!cleaned) {
+      onEnterTerminal('analytics');
+      return;
+    }
+    if (onInspectSolanaToken) {
+      onInspectSolanaToken(cleaned);
+    } else {
+      onEnterTerminal('analytics');
+    }
+  }
+
+  const featuredCoins = useMemo(() => coins.slice(0, 8), [coins]);
+  const featuredPools = useMemo(() => pools.slice(0, 8), [pools]);
   const topNarratives = useMemo(() => narratives?.narratives.slice(0, 3) || [], [narratives]);
 
   const totalMcap = globalData
@@ -90,6 +141,7 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
   const totalVol = globalData
     ? (globalData.total_volume?.[currency] ?? globalData.total_volume_usd)
     : null;
+  const mcapChange24h = globalData?.market_cap_change_percentage_24h_usd ?? null;
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#0B0E14] text-slate-900 dark:text-[#F3F5F9] flex flex-col">
@@ -201,30 +253,30 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
         </main>
       ) : (
         <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-10 py-10 lg:py-16 space-y-20">
-          {/* Hero Split Section */}
+          {/* Section 1: Proposition & Live Focal Carrier */}
           <MotionSection>
             <section aria-labelledby="vitrine-hero-title" className="space-y-8">
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
-                <div className="lg:col-span-6 flex flex-col justify-between py-2 space-y-6">
+                <div className="lg:col-span-6 flex flex-col justify-between py-2 space-y-8">
                   <div className="space-y-5">
                     <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                      CoinGecko Market Data · Solana Mainnet RPC · Gemini AI Intelligence
+                      CoinGecko Market Data · Solana Mainnet RPC · Gemini AI
                     </p>
                     <h1
                       id="vitrine-hero-title"
                       className="font-display font-bold tracking-tight text-slate-900 dark:text-white leading-[1.08] text-balance"
-                      style={{ fontSize: 'clamp(2.25rem, 4vw, 3.5rem)' }}
+                      style={{ fontSize: 'clamp(2.25rem, 4vw, 3.6rem)' }}
                     >
-                      Real-time crypto markets and Solana token vitality in one workspace.
+                      Institutional market telemetry and Solana on-chain intelligence.
                     </h1>
                     <p className="text-[15px] leading-relaxed text-slate-600 dark:text-slate-300 max-w-xl">
-                      Solana Pulse centralizes live CoinGecko market capitalization, Solana on-chain DEX
-                      pool liquidity tracking, 7-day and 30-day token survival diagnostics, Phantom wallet
-                      portfolio inspection, and automated Gemini market briefings.
+                      Solana Pulse streams live CoinGecko asset pricing, Raydium and Orca DEX
+                      liquidity pools, 7-day and 30-day token survival cohorts, read-only Phantom
+                      wallet balances, and daily Gemini research briefings in one workspace.
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-4 pt-2">
+                  <div className="flex flex-wrap items-center gap-5 pt-1">
                     <button
                       type="button"
                       onClick={() => onEnterTerminal('dashboard')}
@@ -235,17 +287,17 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => navigateSection('admin')}
-                      className="btn-secondary h-11 px-5 text-sm rounded-xl"
+                      onClick={() => onEnterTerminal('analytics')}
+                      className="text-sm font-semibold text-slate-700 dark:text-slate-200 hover:text-blue-600 dark:hover:text-blue-400 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
                     >
-                      <ShieldCheck className="w-4 h-4 text-blue-500" />
-                      <span>Administration</span>
+                      <span>Inspect Solana Token Vitality</span>
+                      <ArrowUpRight className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
 
                 <div className="lg:col-span-6">
-                  <div className="relative h-full min-h-[280px] lg:min-h-[380px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800/90 bg-slate-900">
+                  <div className="relative h-full min-h-[300px] lg:min-h-[400px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800/90 bg-slate-900">
                     {!heroImageError ? (
                       <img
                         src="/src/assets/images/hero_crypto_showcase_1796159079939.jpg"
@@ -268,15 +320,24 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                     )}
                     <div
                       aria-hidden="true"
-                      className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent"
+                      className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent"
                     />
-                    <div className="absolute bottom-0 inset-x-0 p-5 flex items-center justify-between gap-4 text-xs text-slate-200">
-                      <span className="font-medium">
-                        {globalData?.fear_greed_label
-                          ? `Market Regime: ${globalData.fear_greed_label}`
-                          : 'Live Mainnet & Market Telemetry'}
-                      </span>
-                      <span className="font-mono tabular-nums text-slate-300">
+                    <div className="absolute bottom-0 inset-x-0 p-6 flex flex-wrap items-end justify-between gap-4 text-xs text-slate-200">
+                      <div className="space-y-1">
+                        <div className="font-semibold text-white">
+                          {globalData?.fear_greed_label
+                            ? `Market Regime: ${globalData.fear_greed_label} (${globalData.fear_greed_index}/100)`
+                            : 'Live Mainnet & Market Telemetry'}
+                        </div>
+                        {globalData && (
+                          <div className="font-mono tabular-nums text-slate-300">
+                            BTC {globalData.btc_dominance.toFixed(1)}% · ETH{' '}
+                            {globalData.eth_dominance.toFixed(1)}% · SOL{' '}
+                            {globalData.sol_dominance.toFixed(2)}%
+                          </div>
+                        )}
+                      </div>
+                      <span className="font-mono tabular-nums text-slate-200">
                         {solanaSlot ? `Slot #${solanaSlot.toLocaleString()}` : 'Mainnet-Beta'}
                       </span>
                     </div>
@@ -293,9 +354,17 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                   <div className="mt-2 text-2xl font-mono font-bold tabular-nums text-slate-900 dark:text-white">
                     {totalMcap !== null ? formatCompactCurrency(totalMcap, currency) : '—'}
                   </div>
-                  <div className="mt-1 text-xs font-mono tabular-nums text-slate-500">
-                    {globalData
-                      ? `${formatPercent(globalData.market_cap_change_percentage_24h_usd)} (24h)`
+                  <div
+                    className={`mt-1 text-xs font-mono tabular-nums ${
+                      mcapChange24h === null
+                        ? 'text-slate-500'
+                        : mcapChange24h >= 0
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                  >
+                    {mcapChange24h !== null
+                      ? `${mcapChange24h >= 0 ? '▲' : '▼'} ${formatPercent(mcapChange24h)} (24h)`
                       : 'CoinGecko live feed'}
                   </div>
                 </div>
@@ -305,7 +374,7 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                   <div className="mt-2 text-2xl font-mono font-bold tabular-nums text-slate-900 dark:text-white">
                     {totalVol !== null ? formatCompactCurrency(totalVol, currency) : '—'}
                   </div>
-                  <div className="mt-1 text-xs font-mono tabular-nums text-slate-500">
+                  <div className="mt-1 text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
                     {globalData
                       ? `${globalData.active_cryptocurrencies.toLocaleString()} active assets`
                       : 'Global exchanges'}
@@ -319,7 +388,7 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                   <div className="mt-2 text-2xl font-mono font-bold tabular-nums text-slate-900 dark:text-white">
                     {survival ? survival.totalTracked.toLocaleString() : '—'}
                   </div>
-                  <div className="mt-1 text-xs font-mono tabular-nums text-slate-500">
+                  <div className="mt-1 text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
                     {survival
                       ? `${survival.day7SurvivalRatePct.toFixed(1)}% 7-day survival`
                       : 'GeckoTerminal + DexScreener'}
@@ -333,7 +402,7 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                   <div className="mt-2 text-2xl font-mono font-bold tabular-nums text-slate-900 dark:text-white">
                     {solanaSlot ? solanaSlot.toLocaleString() : '—'}
                   </div>
-                  <div className="mt-1 text-xs font-mono tabular-nums text-slate-500">
+                  <div className="mt-1 text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
                     {globalData
                       ? `SOL share ${globalData.sol_dominance.toFixed(2)}%`
                       : 'Mainnet RPC stream'}
@@ -343,46 +412,78 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
             </section>
           </MotionSection>
 
-          {/* Core Capabilities Bento Grid (01 - 04 Editorial Numbered) */}
+          {/* Section 2: Core Capabilities & Live System Proof (01 - 04) */}
           <MotionSection delay={0.05}>
             <section id="capabilities" aria-labelledby="capabilities-heading" className="space-y-6">
-              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-                <div className="space-y-2">
-                  <h2
-                    id="capabilities-heading"
-                    className="text-2xl lg:text-3xl font-display font-bold tracking-tight text-slate-900 dark:text-white"
-                  >
-                    Built for on-chain Solana conviction and global market clarity
-                  </h2>
-                  <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
-                    Every indicator and metric across the platform is computed from live API streams
-                    and persisted PostgreSQL history.
-                  </p>
-                </div>
+              <div className="space-y-2">
+                <h2
+                  id="capabilities-heading"
+                  className="text-2xl lg:text-3xl font-display font-bold tracking-tight text-slate-900 dark:text-white text-balance"
+                >
+                  Built for on-chain Solana verification and global market clarity
+                </h2>
+                <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
+                  Every indicator, liquidity ratio, and briefing below is computed from live API
+                  streams and persisted PostgreSQL history.
+                </p>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                {/* 01. Token Vitality + Direct Live Lookup */}
                 <div className="lg:col-span-2 rounded-2xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800/90 p-6 lg:p-7 flex flex-col justify-between gap-6">
                   <div className="space-y-3">
                     <h3 className="text-lg font-display font-bold text-slate-900 dark:text-white">
                       01. Solana Token Vitality &amp; Survival Tracker
                     </h3>
                     <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
-                      Inspect any Solana SPL mint address or symbol to verify whether liquidity is
-                      genuinely alive, track 7-day and 30-day cohort retention, audit mint and freeze
-                      authorities via Mainnet RPC, and view OHLCV pool history.
+                      Inspect any Solana SPL mint address or symbol to verify active pool
+                      liquidity, track 7-day and 30-day cohort retention, audit mint and freeze
+                      authorities via Mainnet RPC, and inspect OHLCV pool history.
                     </p>
+                    {survival && (
+                      <div className="pt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                        <span>
+                          {
+                            survival.tokens.filter((t) => t.survivalStatus === 'healthy_liquidity')
+                              .length
+                          }{' '}
+                          healthy pools
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{survival.day7SurvivalRatePct.toFixed(1)}% 7-day survival</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{survival.day30SurvivalRatePct.toFixed(1)}% 30-day retention</span>
+                      </div>
+                    )}
                   </div>
-                  <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-4">
-                    <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                      {survival
-                        ? `${survival.newLaunchCount} recent launches · ${survival.day30SurvivalRatePct.toFixed(1)}% 30-day liquidity retention`
-                        : 'Real-time DEX pool & SPL mint inspection'}
-                    </div>
+
+                  <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <form
+                      onSubmit={handleQuickInspectSubmit}
+                      className="flex items-center gap-2 flex-1 max-w-md"
+                    >
+                      <div className="relative flex-1 min-w-0">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={vitalityQuickQuery}
+                          onChange={(e) => setVitalityQuickQuery(e.target.value)}
+                          placeholder="Paste Solana mint or symbol (e.g. JUP)..."
+                          aria-label="Solana token mint or symbol"
+                          className="w-full h-9 pl-8 pr-3 text-xs font-mono rounded-lg bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="btn-secondary h-9 px-3.5 text-xs rounded-lg"
+                      >
+                        Inspect
+                      </button>
+                    </form>
                     <button
                       type="button"
                       onClick={() => onEnterTerminal('analytics')}
-                      className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1 whitespace-nowrap"
+                      className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                     >
                       <span>Open Solana Analytics</span>
                       <ArrowUpRight className="w-3.5 h-3.5" />
@@ -390,17 +491,18 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                   </div>
                 </div>
 
+                {/* 02. Narrative Sector Rotation */}
                 <div className="lg:col-span-1 rounded-2xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800/90 p-6 lg:p-7 flex flex-col justify-between gap-6">
                   <div className="space-y-3">
                     <h3 className="text-lg font-display font-bold text-slate-900 dark:text-white">
                       02. Solana Narrative Rotation
                     </h3>
                     <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                      Track weekly market share shifts across Layer-1 SOL, Solana DeFi DEXs, Liquid
+                      Track weekly capital rotation across Layer-1 SOL, Solana DeFi DEXs, Liquid
                       Staking, DePIN &amp; AI compute, and Meme liquidity sectors.
                     </p>
                   </div>
-                  <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800/80 space-y-2">
+                  <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800/80 space-y-2.5">
                     {topNarratives.length > 0 ? (
                       topNarratives.map((n) => (
                         <div
@@ -412,10 +514,13 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                           </span>
                           <span
                             className={
-                              n.weeklyReturnPct >= 0 ? 'text-emerald-500' : 'text-rose-500'
+                              n.weeklyReturnPct >= 0
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-rose-600 dark:text-rose-400'
                             }
                           >
-                            {formatPercent(n.weeklyReturnPct)} (7d)
+                            {n.weeklyReturnPct >= 0 ? '▲' : '▼'} {formatPercent(n.weeklyReturnPct)}{' '}
+                            (7d)
                           </span>
                         </div>
                       ))
@@ -433,19 +538,21 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                   </div>
                 </div>
 
+                {/* 03. Read-Only Phantom & SPL Wallet Sync */}
                 <div className="lg:col-span-1 rounded-2xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800/90 p-6 lg:p-7 flex flex-col justify-between gap-6">
                   <div className="space-y-3">
                     <h3 className="text-lg font-display font-bold text-slate-900 dark:text-white">
-                      03. Read-Only Phantom &amp; SPL Wallet Sync
+                      03. Read-Only Wallet Inspection
                     </h3>
                     <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                      Connect Phantom, Solflare, Backpack, or inspect any Base58 public address to
-                      read SOL balances, SPL tokens, live USD/EUR/BTC valuations, and recent mainnet
-                      signatures.
+                      Connect Phantom, Solflare, or Backpack, or enter any Base58 public address to
+                      inspect SOL balances, SPL tokens, live valuations, and mainnet signatures.
                     </p>
                   </div>
                   <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-3">
-                    <span className="text-xs text-slate-500">Zero private keys requested</span>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      Read-only · No private keys
+                    </span>
                     <button
                       type="button"
                       onClick={() => onEnterTerminal('solana')}
@@ -457,19 +564,38 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                   </div>
                 </div>
 
+                {/* 04. Live Today's Gemini AI Market Intelligence */}
                 <div className="lg:col-span-2 rounded-2xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800/90 p-6 lg:p-7 flex flex-col justify-between gap-6">
                   <div className="space-y-3">
-                    <h3 className="text-lg font-display font-bold text-slate-900 dark:text-white">
-                      04. Daily Market Intelligence &amp; AI Reports
-                    </h3>
-                    <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
-                      Generate structured 24h, 7d, or 30d executive briefings grounded exclusively in
-                      live CoinGecko and Solana DEX pool snapshots, exportable for research review.
-                    </p>
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <h3 className="text-lg font-display font-bold text-slate-900 dark:text-white">
+                        04. Daily Market Intelligence &amp; AI Reports
+                      </h3>
+                      {dailyReport && (
+                        <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                          {dailyReport.reportDate || 'Latest'} · {dailyReport.marketRegime}
+                        </span>
+                      )}
+                    </div>
+                    {dailyReport ? (
+                      <div className="space-y-1.5">
+                        <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                          {dailyReport.title}
+                        </div>
+                        <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-2 max-w-2xl">
+                          {dailyReport.summary}
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
+                        Generate structured 24h, 7d, or 30d market briefings synthesized from live
+                        CoinGecko and Solana DEX pool snapshots, stored in PostgreSQL.
+                      </p>
+                    )}
                   </div>
                   <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-4">
                     <div className="text-xs text-slate-500 dark:text-slate-400">
-                      Automated daily synthesis · English &amp; French report output
+                      Automated daily synthesis · English &amp; French briefings
                     </div>
                     <button
                       type="button"
@@ -485,145 +611,351 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
             </section>
           </MotionSection>
 
-          {/* Live Market Snapshot Proof Table */}
+          {/* Section 3: Live Market & On-Chain DEX Proof Table */}
           <MotionSection delay={0.08}>
             <section id="live-markets" aria-labelledby="live-markets-heading" className="space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex flex-wrap items-end justify-between gap-4">
                 <div>
                   <h2
                     id="live-markets-heading"
                     className="text-xl lg:text-2xl font-display font-bold tracking-tight text-slate-900 dark:text-white"
                   >
-                    Live Market Feed
+                    Live Market &amp; On-Chain DEX Feed
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                    Real-time prices and 24h liquidity streamed from CoinGecko API
+                    {feedTab === 'markets'
+                      ? 'Real-time spot prices, 7-day trendlines, and liquidity streamed from CoinGecko API'
+                      : 'Active Solana liquidity pools streamed from GeckoTerminal & DexScreener'}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onEnterTerminal('markets')}
-                  className="btn-secondary px-4 py-2 text-xs rounded-xl"
-                >
-                  <span>Explore All Markets</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <div
+                    role="tablist"
+                    aria-label="Live feed dataset"
+                    className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-[#12161F] border border-slate-200 dark:border-slate-800"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={feedTab === 'markets'}
+                      onClick={() => setFeedTab('markets')}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
+                        feedTab === 'markets'
+                          ? 'bg-white dark:bg-[#1C2333] text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      Top Crypto Markets
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={feedTab === 'pools'}
+                      onClick={() => setFeedTab('pools')}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
+                        feedTab === 'pools'
+                          ? 'bg-white dark:bg-[#1C2333] text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      Solana DEX Pools
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onEnterTerminal(feedTab === 'markets' ? 'markets' : 'analytics')}
+                    className="btn-secondary px-4 py-2 text-xs rounded-xl"
+                  >
+                    <span>
+                      {feedTab === 'markets' ? 'Explore All Markets' : 'Open Pool Analytics'}
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
 
               <div className="rounded-2xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800/90 overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
-                        <th className="py-3.5 pl-6 pr-3">#</th>
-                        <th className="py-3.5 px-3">Asset</th>
-                        <th className="py-3.5 px-4 text-right">Price</th>
-                        <th className="py-3.5 px-4 text-right">24h Change</th>
-                        <th className="py-3.5 px-4 text-right">24h Volume</th>
-                        <th className="py-3.5 pl-4 pr-6 text-right">Market Cap</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
-                      {featuredCoins.length === 0 ? (
-                        <tr>
-                          <td colSpan={6} className="py-8 text-center text-xs text-slate-500">
-                            Loading live market prices...
-                          </td>
+                {feedTab === 'markets' ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
+                          <th className="py-3.5 pl-6 pr-3">#</th>
+                          <th className="py-3.5 px-3">Asset</th>
+                          <th className="py-3.5 px-4 text-right">Price</th>
+                          <th className="py-3.5 px-4 text-right">1h</th>
+                          <th className="py-3.5 px-4 text-right">24h</th>
+                          <th className="py-3.5 px-4 text-right">24h Volume</th>
+                          <th className="py-3.5 px-4 text-right">Market Cap</th>
+                          <th className="py-3.5 pl-4 pr-6 text-right hidden sm:table-cell">
+                            7d Trend
+                          </th>
                         </tr>
-                      ) : (
-                        featuredCoins.map((coin) => {
-                          const pct = coin.price_change_percentage_24h ?? 0;
-                          const isUp = pct >= 0;
-                          return (
-                            <tr
-                              key={coin.id}
-                              onClick={() => onEnterTerminal('analytics', coin.id)}
-                              className="hover:bg-slate-50 dark:hover:bg-[#161C29] cursor-pointer transition-colors"
-                            >
-                              <td className="py-3.5 pl-6 pr-3 font-mono text-xs tabular-nums text-slate-500">
-                                {coin.market_cap_rank}
-                              </td>
-                              <td className="py-3.5 px-3">
-                                <div className="flex items-center gap-3">
-                                  <CoinLogo
-                                    src={coin.image}
-                                    symbol={coin.symbol}
-                                    name={coin.name}
-                                    size="sm"
-                                  />
-                                  <div className="flex items-baseline gap-2 min-w-0">
-                                    <span className="font-semibold text-slate-900 dark:text-white truncate">
-                                      {coin.name}
-                                    </span>
-                                    <span className="text-xs font-mono uppercase text-slate-500">
-                                      {coin.symbol}
-                                    </span>
-                                  </div>
-                                </div>
-                              </td>
-                              <td className="py-3.5 px-4 text-right font-mono tabular-nums font-medium text-slate-900 dark:text-white">
-                                {formatCurrency(coin.current_price, currency)}
-                              </td>
-                              <td
-                                className={`py-3.5 px-4 text-right font-mono tabular-nums font-medium ${
-                                  isUp ? 'text-emerald-500' : 'text-rose-500'
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
+                        {featuredCoins.length === 0 ? (
+                          <tr>
+                            <td colSpan={8} className="py-10 text-center text-xs text-slate-500">
+                              Loading live market prices...
+                            </td>
+                          </tr>
+                        ) : (
+                          featuredCoins.map((coin) => {
+                            const pct1h = coin.price_change_percentage_1h_in_currency ?? 0;
+                            const pct24h = coin.price_change_percentage_24h ?? 0;
+                            const pct7d = coin.price_change_percentage_7d_in_currency ?? pct24h;
+                            const flash = priceFlashes[coin.id];
+                            return (
+                              <tr
+                                key={coin.id}
+                                onClick={() => onEnterTerminal('analytics', coin.id)}
+                                className={`hover:bg-slate-50 dark:hover:bg-[#161C29] cursor-pointer transition-colors ${
+                                  flash === 'up'
+                                    ? 'price-flash-up'
+                                    : flash === 'down'
+                                      ? 'price-flash-down'
+                                      : ''
                                 }`}
                               >
-                                {formatPercent(pct)}
-                              </td>
-                              <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                                {formatCompactCurrency(coin.total_volume, currency)}
-                              </td>
-                              <td className="py-3.5 pl-4 pr-6 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                                {formatCompactCurrency(coin.market_cap, currency)}
-                              </td>
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                                <td className="py-3.5 pl-6 pr-3 font-mono text-xs tabular-nums text-slate-500">
+                                  {coin.market_cap_rank}
+                                </td>
+                                <td className="py-3.5 px-3">
+                                  <div className="flex items-center gap-3">
+                                    <CoinLogo
+                                      src={coin.image}
+                                      symbol={coin.symbol}
+                                      name={coin.name}
+                                      size="sm"
+                                    />
+                                    <div className="flex items-baseline gap-2 min-w-0">
+                                      <span className="font-semibold text-slate-900 dark:text-white truncate">
+                                        {coin.name}
+                                      </span>
+                                      <span className="text-xs font-mono uppercase text-slate-500">
+                                        {coin.symbol}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td
+                                  className={`py-3.5 px-4 text-right font-mono tabular-nums font-medium text-slate-900 dark:text-white ${
+                                    flash === 'up'
+                                      ? 'price-text-up'
+                                      : flash === 'down'
+                                        ? 'price-text-down'
+                                        : ''
+                                  }`}
+                                >
+                                  {formatCurrency(coin.current_price, currency)}
+                                </td>
+                                <td
+                                  className={`py-3.5 px-4 text-right font-mono text-xs tabular-nums ${
+                                    pct1h >= 0
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : 'text-rose-600 dark:text-rose-400'
+                                  }`}
+                                >
+                                  {pct1h >= 0 ? '▲' : '▼'} {formatPercent(pct1h)}
+                                </td>
+                                <td
+                                  className={`py-3.5 px-4 text-right font-mono tabular-nums font-medium ${
+                                    pct24h >= 0
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : 'text-rose-600 dark:text-rose-400'
+                                  }`}
+                                >
+                                  {pct24h >= 0 ? '▲' : '▼'} {formatPercent(pct24h)}
+                                </td>
+                                <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                                  {formatCompactCurrency(coin.total_volume, currency)}
+                                </td>
+                                <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                                  {formatCompactCurrency(coin.market_cap, currency)}
+                                </td>
+                                <td className="py-3.5 pl-4 pr-6 hidden sm:table-cell">
+                                  <div className="flex justify-end">
+                                    <MiniSparkline
+                                      prices={coin.sparkline_in_7d?.price}
+                                      positive={pct7d >= 0}
+                                      width={88}
+                                      height={26}
+                                    />
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
+                          <th className="py-3.5 pl-6 pr-3">Pool Pair</th>
+                          <th className="py-3.5 px-4">DEX Venue</th>
+                          <th className="py-3.5 px-4 text-right">Price (USD)</th>
+                          <th className="py-3.5 px-4 text-right">24h</th>
+                          <th className="py-3.5 px-4 text-right">24h Volume</th>
+                          <th className="py-3.5 px-4 text-right">Liquidity</th>
+                          <th className="py-3.5 pl-4 pr-6 text-right">24h Txns</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
+                        {poolsLoading ? (
+                          <tr>
+                            <td colSpan={7} className="py-10 text-center text-xs text-slate-500">
+                              Loading live Solana DEX pools...
+                            </td>
+                          </tr>
+                        ) : featuredPools.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="py-10 text-center text-xs text-slate-500">
+                              Solana DEX pool feed temporarily unavailable.
+                            </td>
+                          </tr>
+                        ) : (
+                          featuredPools.map((pool) => {
+                            const pct24 = pool.priceChange24hPct ?? 0;
+                            const isUp = pct24 >= 0;
+                            return (
+                              <tr
+                                key={pool.address}
+                                onClick={() => {
+                                  if (onInspectSolanaToken && pool.baseTokenMint) {
+                                    onInspectSolanaToken(pool.baseTokenMint);
+                                  } else {
+                                    onEnterTerminal('analytics');
+                                  }
+                                }}
+                                className="hover:bg-slate-50 dark:hover:bg-[#161C29] cursor-pointer transition-colors"
+                              >
+                                <td className="py-3.5 pl-6 pr-3">
+                                  <div className="font-semibold text-slate-900 dark:text-white">
+                                    {pool.name}
+                                  </div>
+                                  <div className="text-[11px] font-mono text-slate-500">
+                                    {pool.baseTokenSymbol} / {pool.quoteTokenSymbol}
+                                  </div>
+                                </td>
+                                <td className="py-3.5 px-4 text-xs text-slate-600 dark:text-slate-300">
+                                  {pool.dex}
+                                </td>
+                                <td className="py-3.5 px-4 text-right font-mono tabular-nums font-medium text-slate-900 dark:text-white">
+                                  {formatCurrency(pool.priceUsd, 'usd')}
+                                </td>
+                                <td
+                                  className={`py-3.5 px-4 text-right font-mono tabular-nums font-medium ${
+                                    isUp
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : 'text-rose-600 dark:text-rose-400'
+                                  }`}
+                                >
+                                  {isUp ? '▲' : '▼'} {formatPercent(pct24)}
+                                </td>
+                                <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                                  {formatCompactCurrency(pool.volume24hUsd, 'usd')}
+                                </td>
+                                <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                                  {formatCompactCurrency(pool.liquidityUsd, 'usd')}
+                                </td>
+                                <td className="py-3.5 pl-4 pr-6 text-right font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
+                                  {pool.txns24h.buys.toLocaleString()}B /{' '}
+                                  {pool.txns24h.sells.toLocaleString()}S
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             </section>
           </MotionSection>
 
-          {/* Platform Architecture & Dedicated Administration Entry */}
+          {/* Section 4: Verified Three-Layer Architecture & Administration */}
           <MotionSection delay={0.1}>
             <section
               id="architecture"
               aria-labelledby="architecture-heading"
-              className="rounded-2xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800/90 p-6 lg:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6"
+              className="rounded-2xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800/90 p-6 lg:p-8 space-y-6"
             >
-              <div className="space-y-2 max-w-2xl">
-                <h2
-                  id="architecture-heading"
-                  className="text-xl font-display font-bold text-slate-900 dark:text-white"
-                >
-                  Platform Operations &amp; Administration Console
-                </h2>
-                <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Monitor CoinGecko, GeckoTerminal, DexScreener, Solana Mainnet RPC, Cloud SQL
-                  PostgreSQL, and Gemini AI telemetry, inspect API logs, trigger live WebSocket
-                  broadcasts, and manage workspace accounts directly from the showcase portal.
-                </p>
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+                <div className="space-y-2 max-w-2xl">
+                  <h2
+                    id="architecture-heading"
+                    className="text-xl lg:text-2xl font-display font-bold text-slate-900 dark:text-white"
+                  >
+                    Verified Production Architecture &amp; Operations
+                  </h2>
+                  <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Every API request runs strictly server-side with deduplication, smart TTL
+                    caching, WebSocket tick broadcasting, and relational Cloud SQL PostgreSQL
+                    persistence.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onEnterTerminal('dashboard')}
+                    className="btn-primary h-11 px-5 text-xs rounded-xl"
+                  >
+                    <span>Launch Terminal</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateSection('admin')}
+                    className="btn-secondary h-11 px-5 text-xs rounded-xl"
+                  >
+                    <ShieldCheck className="w-4 h-4 text-blue-500" />
+                    <span>Open Administration</span>
+                  </button>
+                </div>
               </div>
-              <div className="flex flex-wrap items-center gap-3 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => navigateSection('admin')}
-                  className="btn-primary h-11 px-5 text-xs rounded-xl"
-                >
-                  <ShieldCheck className="w-4 h-4" />
-                  <span>Open Administration</span>
-                </button>
+
+              <div className="pt-6 border-t border-slate-200/80 dark:border-slate-800/80 grid grid-cols-1 md:grid-cols-3 gap-6 text-sm">
+                <div className="space-y-1.5">
+                  <div className="font-display font-semibold text-slate-900 dark:text-white">
+                    01. Market &amp; DEX Proxy
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                    Server-side CoinGecko v3, GeckoTerminal v2, and DexScreener integration with
+                    live 12-second WebSocket price streaming.
+                  </p>
+                </div>
+                <div className="space-y-1.5">
+                  <div className="font-display font-semibold text-slate-900 dark:text-white">
+                    02. Solana Mainnet-Beta RPC
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                    Multi-RPC failover inspecting SPL/Token-2022 accounts, mint/freeze authority
+                    status, and confirmed mainnet signatures.
+                  </p>
+                </div>
+                <div className="space-y-1.5">
+                  <div className="font-display font-semibold text-slate-900 dark:text-white">
+                    03. PostgreSQL &amp; Gemini AI
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                    Cloud SQL relational persistence via Drizzle ORM paired with Firebase Google
+                    Auth and Gemini daily market briefings.
+                  </p>
+                </div>
               </div>
             </section>
           </MotionSection>
         </main>
       )}
 
-      {/* Quiet Footer */}
+      {/* Quiet Single-Level Footer */}
       <footer className="border-t border-slate-200 dark:border-slate-800/80 bg-white/60 dark:bg-[#0D1119]/80">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-10 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
           <div className="flex flex-wrap items-center gap-4">
@@ -657,7 +989,16 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
           </div>
 
           <div className="flex items-center gap-4">
-            <CoinGeckoAttribution />
+            <a
+              href="https://www.coingecko.com/en/api"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-slate-900 dark:hover:text-white transition-colors"
+            >
+              Data by CoinGecko API
+            </a>
+            <span aria-hidden="true">·</span>
+            <span>Solana Mainnet-Beta</span>
             <button
               type="button"
               onClick={onToggleTheme}

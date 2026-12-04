@@ -33,9 +33,7 @@ export function useCryptoSocket({
     function connect(): void {
       if (closedByCleanup) return;
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const token = getAuthToken();
-      const qs = token ? `?token=${encodeURIComponent(token)}` : '';
-      const url = `${protocol}//${window.location.host}/ws${qs}`;
+      const url = `${protocol}//${window.location.host}/ws`;
 
       setStatus(attempt === 0 ? 'connecting' : 'reconnecting');
       ws = new WebSocket(url);
@@ -43,6 +41,10 @@ export function useCryptoSocket({
       ws.onopen = () => {
         attempt = 0;
         setStatus('live');
+        const token = getAuthToken();
+        if (token && ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'auth', token }));
+        }
       };
 
       ws.onmessage = (event) => {

@@ -64,8 +64,8 @@ export const QuickAlertModal: React.FC<QuickAlertModalProps> = ({
     try {
       await onCreateAlert({
         coinId: coin.id,
-        symbol: coin.symbol.toUpperCase(),
-        name: coin.name,
+        symbol: (coin.symbol || '').toUpperCase(),
+        name: coin.name || coin.id,
         targetPrice: num,
         currency,
         condition,
@@ -99,7 +99,7 @@ export const QuickAlertModal: React.FC<QuickAlertModalProps> = ({
                 <CoinLogo src={coin.image} symbol={coin.symbol} name={coin.name} size="sm" />
                 <div>
                   <h2 className="text-sm font-display font-semibold">
-                    {coin.name} ({coin.symbol.toUpperCase()})
+                    {coin.name} ({(coin.symbol || '').toUpperCase()})
                   </h2>
                   <p className="text-xs font-mono text-slate-400">
                     Current {formatCurrency(livePrice, currency)}
@@ -119,7 +119,7 @@ export const QuickAlertModal: React.FC<QuickAlertModalProps> = ({
             <form onSubmit={handleSubmit} className="p-6 space-y-5">
               <div>
                 <label className="block text-xs text-slate-400 mb-1.5">
-                  Target Price ({currency.toUpperCase()})
+                  Target Price ({(currency || 'usd').toUpperCase()})
                 </label>
                 <input
                   type="number"
@@ -190,7 +190,7 @@ export const QuickAlertModal: React.FC<QuickAlertModalProps> = ({
                   <span className="text-slate-200 font-medium">
                     {frequency === 'ONE_TIME' ? 'one-time' : 'repeat'}
                   </span>{' '}
-                  notification when the price of 1 {coin.symbol.toUpperCase()}{' '}
+                  notification when the price of 1 {(coin.symbol || '').toUpperCase()}{' '}
                   {condition === 'ABOVE' ? 'rises above' : 'drops below'}{' '}
                   <span className="font-mono text-white">
                     {formatCurrency(Number(targetPrice), currency)}

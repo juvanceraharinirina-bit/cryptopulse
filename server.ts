@@ -101,6 +101,68 @@ import {
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
+const COIN_ID_REGEX = /^[a-z0-9][a-z0-9-]{0,79}$/;
+const RECORD_ID_REGEX = /^[a-zA-Z0-9_-]{1,120}$/;
+
+function isValidHttpsUrlOrEmpty(val: string): boolean {
+  const trimmed = val.trim();
+  if (!trimmed) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeErrorMessage(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : fallback;
+  return raw
+    .replace(/([?&](?:api[-_]?key|key|token|secret)=)[^&\s]+/gi, '$1[REDACTED]')
+    .slice(0, 220);
+}
+
+interface RateBucket {
+  count: number;
+  resetAt: number;
+}
+
+function createRateLimiter(options: {
+  windowMs: number;
+  maxRequests: number;
+  message: string;
+}) {
+  const buckets = new Map<string, RateBucket>();
+
+  setInterval(() => {
+    const now = Date.now();
+    for (const [key, bucket] of buckets.entries()) {
+      if (bucket.resetAt <= now) {
+        buckets.delete(key);
+      }
+    }
+  }, Math.max(30_000, options.windowMs)).unref();
+
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    const existing = buckets.get(clientIp);
+    if (!existing || existing.resetAt <= now) {
+      buckets.set(clientIp, { count: 1, resetAt: now + options.windowMs });
+      next();
+      return;
+    }
+    if (existing.count >= options.maxRequests) {
+      const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      res.status(429).json({ error: options.message });
+      return;
+    }
+    existing.count += 1;
+    next();
+  };
+}
+
 const ADMIN_SIGNING_SECRET =
   process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
     ? process.env.SESSION_SECRET
@@ -133,7 +195,7 @@ function createAdminToken(): string {
 }
 
 function verifyAdminToken(token: string | undefined): boolean {
-  if (!token) return false;
+  if (!token || token.length > 512) return false;
   const parts = token.split('.');
   if (parts.length !== 2) return false;
   const [payload, sig] = parts;
@@ -150,8 +212,15 @@ function verifyAdminToken(token: string | undefined): boolean {
     const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8')) as {
       role?: string;
       exp?: number;
+      jti?: string;
     };
-    return parsed.role === 'admin' && typeof parsed.exp === 'number' && parsed.exp > Date.now();
+    return (
+      parsed.role === 'admin' &&
+      typeof parsed.jti === 'string' &&
+      parsed.jti.length >= 8 &&
+      typeof parsed.exp === 'number' &&
+      parsed.exp > Date.now()
+    );
   } catch {
     return false;
   }
@@ -170,9 +239,84 @@ function requireAdmin(req: Request, res: Response, next: NextFunction): void {
   next();
 }
 
+function isSameRequestOrigin(originHeader: string | undefined, hostHeader: string | undefined): boolean {
+  if (!originHeader) return true;
+  if (!hostHeader) return false;
+  try {
+    const originHost = new URL(originHeader).host.toLowerCase();
+    const expectedHost = hostHeader.split(',')[0].trim().toLowerCase();
+    return originHost === expectedHost;
+  } catch {
+    return false;
+  }
+}
+
 async function startServer(): Promise<void> {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  // Global Security Headers (no X-Frame-Options so preview iframe works cleanly)
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+  });
+
+  app.use(express.json({ limit: '512kb' }));
+
+  const generalApiLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 150,
+    message: 'Too many API requests. Please slow down and try again shortly.',
+  });
+  const rpcHeavyLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 30,
+    message: 'Rate limit reached for Solana on-chain RPC inspection. Please retry in a minute.',
+  });
+  const aiCostLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 8,
+    message: 'Rate limit reached for AI analysis requests. Please wait a minute.',
+  });
+  const adminAuthLimiter = createRateLimiter({
+    windowMs: 15 * 60_000,
+    maxRequests: 12,
+    message: 'Too many administrator authentication attempts. Please wait 15 minutes.',
+  });
+
+  // Origin check for state-changing API routes & strict cache control on sensitive routes
+  app.use('/api', generalApiLimiter, (req, res, next) => {
+    if (
+      req.path.startsWith('/auth') ||
+      req.path.startsWith('/profile') ||
+      req.path.startsWith('/portfolio') ||
+      req.path.startsWith('/alerts') ||
+      req.path.startsWith('/notifications') ||
+      req.path.startsWith('/wallet') ||
+      req.path.startsWith('/admin')
+    ) {
+      res.setHeader('Cache-Control', 'no-store');
+    }
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+      const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+      const host =
+        (typeof req.headers['x-forwarded-host'] === 'string' && req.headers['x-forwarded-host']) ||
+        req.headers.host;
+      if (origin && !isSameRequestOrigin(origin, host)) {
+        res.status(403).json({ error: 'Cross-origin state mutation is not permitted.' });
+        return;
+      }
+    }
+    next();
+  });
 
   // ---------------------------------------------------------------------------
   // Health & Public Market Endpoints (CoinGecko Proxy)
@@ -194,10 +338,15 @@ async function startServer(): Promise<void> {
       const vs = (['usd', 'eur', 'btc'].includes(String(req.query.vs_currency))
         ? String(req.query.vs_currency)
         : 'usd') as CurrencyCode;
-      const perPage = Number(req.query.per_page) || 50;
-      const page = Number(req.query.page) || 1;
-      const category = typeof req.query.category === 'string' ? req.query.category : undefined;
-      const ids = typeof req.query.ids === 'string' ? req.query.ids : undefined;
+      const perPageRaw = Number(req.query.per_page);
+      const pageRaw = Number(req.query.page);
+      const perPage = Number.isFinite(perPageRaw) ? Math.min(100, Math.max(1, Math.trunc(perPageRaw))) : 50;
+      const page = Number.isFinite(pageRaw) ? Math.min(50, Math.max(1, Math.trunc(pageRaw))) : 1;
+      const category =
+        typeof req.query.category === 'string' && COIN_ID_REGEX.test(req.query.category.trim())
+          ? req.query.category.trim()
+          : undefined;
+      const ids = typeof req.query.ids === 'string' ? req.query.ids.slice(0, 600) : undefined;
       const data = await getMarketCoins({ vsCurrency: vs, perPage, page, category, ids });
 
       if (
@@ -225,7 +374,8 @@ async function startServer(): Promise<void> {
 
       res.json(data);
     } catch (err) {
-      res.status(502).json({ error: 'Failed to fetch market coins', details: String(err) });
+      console.error('Market fetch error:', err);
+      res.status(502).json({ error: 'Failed to fetch market coins' });
     }
   });
 
@@ -234,7 +384,8 @@ async function startServer(): Promise<void> {
       const data = await getTrendingCoins();
       res.json(data);
     } catch (err) {
-      res.status(502).json({ error: 'Failed to fetch trending coins', details: String(err) });
+      console.error('Trending fetch error:', err);
+      res.status(502).json({ error: 'Failed to fetch trending coins' });
     }
   });
 
@@ -243,7 +394,8 @@ async function startServer(): Promise<void> {
       const data = await getGlobalMarketData();
       res.json(data);
     } catch (err) {
-      res.status(502).json({ error: 'Failed to fetch global market stats', details: String(err) });
+      console.error('Global market fetch error:', err);
+      res.status(502).json({ error: 'Failed to fetch global market stats' });
     }
   });
 
@@ -252,17 +404,19 @@ async function startServer(): Promise<void> {
       const data = await getMarketCategories();
       res.json(data);
     } catch (err) {
-      res.status(502).json({ error: 'Failed to fetch market categories', details: String(err) });
+      console.error('Market categories fetch error:', err);
+      res.status(502).json({ error: 'Failed to fetch market categories' });
     }
   });
 
   app.get('/api/coins/search', async (req, res) => {
     try {
-      const q = typeof req.query.q === 'string' ? req.query.q : '';
+      const q = typeof req.query.q === 'string' ? req.query.q.slice(0, 80) : '';
       const data = await searchCoinGecko(q);
       res.json(data);
     } catch (err) {
-      res.status(502).json({ error: 'Failed to search CoinGecko', details: String(err) });
+      console.error('Search fetch error:', err);
+      res.status(502).json({ error: 'Failed to search CoinGecko' });
     }
   });
 
@@ -272,37 +426,54 @@ async function startServer(): Promise<void> {
       const ids = rawIds
         .split(',')
         .map((s) => s.trim().toLowerCase())
-        .filter(Boolean)
+        .filter((s) => COIN_ID_REGEX.test(s))
         .slice(0, 60);
+      if (ids.length === 0) {
+        res.status(400).json({ error: 'Valid coin IDs are required.' });
+        return;
+      }
       const data = await getSimplePrices(ids);
       res.json(data);
     } catch (err) {
-      res.status(502).json({ error: 'Failed to fetch simple prices', details: String(err) });
+      console.error('Simple prices fetch error:', err);
+      res.status(502).json({ error: 'Failed to fetch simple prices' });
     }
   });
 
   app.get('/api/coins/:id', async (req, res) => {
+    const coinId = req.params.id.trim().toLowerCase();
+    if (!COIN_ID_REGEX.test(coinId)) {
+      res.status(400).json({ error: 'Invalid cryptocurrency identifier.' });
+      return;
+    }
     try {
       const vs = (['usd', 'eur', 'btc'].includes(String(req.query.vs_currency))
         ? String(req.query.vs_currency)
         : 'usd') as CurrencyCode;
-      const detail = await getCoinDetail(req.params.id, vs);
+      const detail = await getCoinDetail(coinId, vs);
       res.json(detail);
     } catch (err) {
-      res.status(502).json({ error: 'Failed to fetch coin details', details: String(err) });
+      console.error('Coin detail fetch error:', err);
+      res.status(502).json({ error: 'Failed to fetch coin details' });
     }
   });
 
   app.get('/api/coins/:id/history', async (req, res) => {
+    const coinId = req.params.id.trim().toLowerCase();
+    if (!COIN_ID_REGEX.test(coinId)) {
+      res.status(400).json({ error: 'Invalid cryptocurrency identifier.' });
+      return;
+    }
     try {
       const days = typeof req.query.days === 'string' ? req.query.days : '7';
       const vs = (['usd', 'eur', 'btc'].includes(String(req.query.vs_currency))
         ? String(req.query.vs_currency)
         : 'usd') as CurrencyCode;
-      const points = await getCoinHistory(req.params.id, days, vs);
-      res.json({ coinId: req.params.id, days, points });
+      const points = await getCoinHistory(coinId, days, vs);
+      res.json({ coinId, days, points });
     } catch (err) {
-      res.status(502).json({ error: 'Failed to fetch coin history', details: String(err) });
+      console.error('Coin history fetch error:', err);
+      res.status(502).json({ error: 'Failed to fetch coin history' });
     }
   });
 
@@ -312,8 +483,12 @@ async function startServer(): Promise<void> {
       const ids = rawIds
         .split(',')
         .map((s) => s.trim().toLowerCase())
-        .filter(Boolean)
+        .filter((s) => COIN_ID_REGEX.test(s))
         .slice(0, 4);
+      if (ids.length === 0) {
+        res.status(400).json({ error: 'Valid coin IDs are required.' });
+        return;
+      }
       const days = typeof req.query.days === 'string' ? req.query.days : '30';
       const vs = (['usd', 'eur', 'btc'].includes(String(req.query.vs_currency))
         ? String(req.query.vs_currency)
@@ -326,7 +501,8 @@ async function startServer(): Promise<void> {
       );
       res.json({ days, series: results });
     } catch (err) {
-      res.status(502).json({ error: 'Failed to compare coins', details: String(err) });
+      console.error('Compare fetch error:', err);
+      res.status(502).json({ error: 'Failed to compare coins' });
     }
   });
 
@@ -336,38 +512,45 @@ async function startServer(): Promise<void> {
   app.get('/api/solana/pools', async (req, res) => {
     try {
       const mode = req.query.mode === 'top' ? 'top' : 'trending';
-      const query = typeof req.query.query === 'string' ? req.query.query : undefined;
+      const query = typeof req.query.query === 'string' ? req.query.query.slice(0, 120) : undefined;
       const data = await getSolanaPools({ mode, query });
       res.json(data);
     } catch (err) {
-      res.status(502).json({ error: 'Failed to fetch Solana DEX pools', details: String(err) });
+      console.error('Solana pools fetch error:', err);
+      res.status(502).json({ error: 'Failed to fetch Solana DEX pools' });
     }
   });
 
   app.get('/api/solana/pools/:address/ohlcv', async (req, res) => {
+    const address = req.params.address.trim();
+    if (!isValidSolanaAddress(address)) {
+      res.status(400).json({ error: 'Invalid Solana pool address.' });
+      return;
+    }
     try {
       const tfRaw = String(req.query.timeframe || 'hour');
       const timeframe = (['minute', 'hour', 'day'].includes(tfRaw) ? tfRaw : 'hour') as
         | 'minute'
         | 'hour'
         | 'day';
-      const data = await getSolanaPoolOhlcv(req.params.address, timeframe);
+      const data = await getSolanaPoolOhlcv(address, timeframe);
       res.json(data);
     } catch (err) {
-      res.status(502).json({ error: 'Failed to fetch pool OHLCV', details: String(err) });
+      console.error('Solana pool OHLCV fetch error:', err);
+      res.status(502).json({ error: 'Failed to fetch pool OHLCV' });
     }
   });
 
-  app.get('/api/solana/survival', async (req, res) => {
+  app.get('/api/solana/survival', rpcHeavyLimiter, async (req, res) => {
     try {
       const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
       const { pools, source } = await getSolanaSurvivalPools(refresh);
       const summary = await upsertAndSummarizeSolanaSurvival(pools, source);
       res.json(summary);
     } catch (err) {
+      console.error('Solana survival fetch error:', err);
       res.status(502).json({
         error: 'Failed to compute Solana token survival metrics',
-        details: String(err),
       });
     }
   });
@@ -377,9 +560,9 @@ async function startServer(): Promise<void> {
       const data = await getSolanaNarratives();
       res.json(data);
     } catch (err) {
+      console.error('Solana narratives fetch error:', err);
       res.status(502).json({
         error: 'Failed to compute Solana narrative rotation',
-        details: String(err),
       });
     }
   });
@@ -673,8 +856,8 @@ async function startServer(): Promise<void> {
 
     return {
       mint: targetMint,
-      symbol: primaryPool.baseTokenSymbol,
-      name: primaryPool.baseTokenName,
+      symbol: primaryPool.baseTokenSymbol || 'TOKEN',
+      name: primaryPool.baseTokenName || primaryPool.baseTokenSymbol || 'Solana Token',
       primaryPoolAddress: primaryPool.address,
       primaryDex: primaryPool.dex,
       priceUsd: primaryPool.priceUsd,
@@ -702,9 +885,13 @@ async function startServer(): Promise<void> {
     };
   }
 
-  app.get('/api/solana/vitality', async (req, res) => {
+  app.get('/api/solana/vitality', rpcHeavyLimiter, async (req, res) => {
     try {
-      const query = typeof req.query.query === 'string' ? req.query.query : '';
+      const query = typeof req.query.query === 'string' ? req.query.query.slice(0, 120) : '';
+      if (!query.trim()) {
+        res.status(400).json({ error: 'Token mint address or symbol query is required.' });
+        return;
+      }
       const report = await buildSolanaVitalityReport(query);
       if (!report) {
         res.status(404).json({
@@ -714,17 +901,17 @@ async function startServer(): Promise<void> {
       }
       res.json(report);
     } catch (err) {
+      console.error('Solana vitality fetch error:', err);
       res.status(502).json({
         error: 'Failed to inspect Solana token vitality',
-        details: String(err),
       });
     }
   });
 
-  app.post('/api/solana/vitality/explain', async (req, res) => {
+  app.post('/api/solana/vitality/explain', aiCostLimiter, async (req, res) => {
     const schema = z.object({
-      query: z.string().min(1).max(120),
-      language: z.string().max(30).optional(),
+      query: z.string().trim().min(1).max(120),
+      language: z.string().trim().max(30).optional(),
     });
     const parsed = schema.safeParse(req.body ?? {});
     if (!parsed.success) {
@@ -741,14 +928,14 @@ async function startServer(): Promise<void> {
       res.json({ report, aiAnalysis });
     } catch (err) {
       res.status(502).json({
-        error: err instanceof Error ? err.message : 'Unable to explain token vitality.',
+        error: sanitizeErrorMessage(err, 'Unable to explain token vitality.'),
       });
     }
   });
 
-  app.get('/api/solana/wallet/:address', async (req, res) => {
+  app.get('/api/solana/wallet/:address', rpcHeavyLimiter, async (req, res) => {
     try {
-      const address = req.params.address;
+      const address = req.params.address.trim();
       if (!isValidSolanaAddress(address)) {
         res.status(400).json({ error: 'Invalid Solana wallet address.' });
         return;
@@ -756,8 +943,7 @@ async function startServer(): Promise<void> {
       const portfolio = await fetchSolanaWalletPortfolio(address);
       res.json(portfolio);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Solana RPC request failed';
-      res.status(502).json({ error: message });
+      res.status(502).json({ error: sanitizeErrorMessage(err, 'Solana RPC request failed') });
     }
   });
 
@@ -879,9 +1065,9 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/reports/daily', async (req, res) => {
+  app.post('/api/reports/daily', aiCostLimiter, async (req, res) => {
     try {
-      const lang = typeof req.body?.language === 'string' ? req.body.language : 'English';
+      const lang = typeof req.body?.language === 'string' ? req.body.language.slice(0, 30) : 'English';
       if (!process.env.GEMINI_API_KEY?.trim()) {
         res.status(503).json({
           error:
@@ -901,16 +1087,16 @@ async function startServer(): Promise<void> {
       });
     } catch (err) {
       res.status(502).json({
-        error: err instanceof Error ? err.message : 'Failed to refresh daily report.',
+        error: sanitizeErrorMessage(err, 'Failed to refresh daily report.'),
       });
     }
   });
 
-  app.post('/api/reports/generate', async (req, res) => {
+  app.post('/api/reports/generate', aiCostLimiter, async (req, res) => {
     const schema = z.object({
       period: z.enum(['24h', '7d', '30d']).default('24h'),
       focus: z.enum(['global', 'solana', 'trending', 'watchlist']).default('global'),
-      language: z.string().max(30).optional(),
+      language: z.string().trim().max(30).optional(),
     });
     const parsed = schema.safeParse(req.body ?? {});
     if (!parsed.success) {
@@ -1035,6 +1221,10 @@ async function startServer(): Promise<void> {
   });
 
   app.delete('/api/reports/:id', requireAuth, async (req: AuthRequest, res) => {
+    if (!RECORD_ID_REGEX.test(req.params.id)) {
+      res.status(400).json({ error: 'Invalid report identifier.' });
+      return;
+    }
     try {
       const reports = await deleteMarketReport(req.user!.uid, req.params.id);
       res.json({ reports });
@@ -1068,15 +1258,25 @@ async function startServer(): Promise<void> {
   });
 
   const profilePatchSchema = z.object({
-    firstName: z.string().min(1).max(50).optional(),
-    lastName: z.string().min(1).max(50).optional(),
-    phone: z.string().max(40).optional(),
+    firstName: z.string().trim().min(1).max(50).optional(),
+    lastName: z.string().trim().max(50).optional(),
+    phone: z.string().trim().max(40).optional(),
     defaultCurrency: z.enum(['usd', 'eur', 'btc']).optional(),
-    defaultLanguage: z.string().max(30).optional(),
-    xHandle: z.string().max(100).optional(),
-    githubUrl: z.string().max(200).optional(),
-    superteamUrl: z.string().max(200).optional(),
-    bio: z.string().max(400).optional(),
+    defaultLanguage: z.string().trim().max(30).optional(),
+    xHandle: z.string().trim().max(100).optional(),
+    githubUrl: z
+      .string()
+      .trim()
+      .max(200)
+      .refine(isValidHttpsUrlOrEmpty, 'GitHub URL must start with https://')
+      .optional(),
+    superteamUrl: z
+      .string()
+      .trim()
+      .max(200)
+      .refine(isValidHttpsUrlOrEmpty, 'Superteam URL must start with https://')
+      .optional(),
+    bio: z.string().trim().max(400).optional(),
     notificationsEnabled: z.boolean().optional(),
     soundEnabled: z.boolean().optional(),
   });
@@ -1099,7 +1299,7 @@ async function startServer(): Promise<void> {
   app.patch('/api/profile', requireAuth, async (req: AuthRequest, res) => {
     const parsed = profilePatchSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid profile fields.' });
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid profile fields.' });
       return;
     }
     try {
@@ -1127,10 +1327,16 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/watchlist', requireAuth, async (req: AuthRequest, res) => {
-    const schema = z.object({ coinId: z.string().min(1).max(80) });
+    const schema = z.object({
+      coinId: z
+        .string()
+        .trim()
+        .toLowerCase()
+        .regex(COIN_ID_REGEX, 'Invalid coinId format'),
+    });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'coinId is required' });
+      res.status(400).json({ error: 'Valid coinId is required' });
       return;
     }
     try {
@@ -1144,8 +1350,13 @@ async function startServer(): Promise<void> {
   });
 
   app.delete('/api/watchlist/:coinId', requireAuth, async (req: AuthRequest, res) => {
+    const coinId = req.params.coinId.trim().toLowerCase();
+    if (!COIN_ID_REGEX.test(coinId)) {
+      res.status(400).json({ error: 'Invalid coin identifier.' });
+      return;
+    }
     try {
-      const watchlist = await removeUserWatchlistCoin(req.user!.uid, req.params.coinId);
+      const watchlist = await removeUserWatchlistCoin(req.user!.uid, coinId);
       res.json({ watchlist });
     } catch (err) {
       res.status(500).json({
@@ -1249,10 +1460,10 @@ async function startServer(): Promise<void> {
 
   app.post('/api/alerts', requireAuth, async (req: AuthRequest, res) => {
     const schema = z.object({
-      coinId: z.string().min(1).max(80),
-      symbol: z.string().min(1).max(20),
-      name: z.string().min(1).max(80),
-      targetPrice: z.number().positive(),
+      coinId: z.string().trim().toLowerCase().regex(COIN_ID_REGEX),
+      symbol: z.string().trim().min(1).max(20),
+      name: z.string().trim().min(1).max(80),
+      targetPrice: z.number().finite().positive().max(1e15),
       currency: z.enum(['usd', 'eur', 'btc']).default('usd'),
       condition: z.enum(['ABOVE', 'BELOW']),
       frequency: z.enum(['ONE_TIME', 'REPEAT']).default('ONE_TIME'),
@@ -1326,9 +1537,13 @@ async function startServer(): Promise<void> {
   });
 
   app.patch('/api/alerts/:id', requireAuth, async (req: AuthRequest, res) => {
+    if (!RECORD_ID_REGEX.test(req.params.id)) {
+      res.status(400).json({ error: 'Invalid alert identifier.' });
+      return;
+    }
     const schema = z.object({
       isActive: z.boolean().optional(),
-      targetPrice: z.number().positive().optional(),
+      targetPrice: z.number().finite().positive().max(1e15).optional(),
       currency: z.enum(['usd', 'eur', 'btc']).optional(),
     });
     const parsed = schema.safeParse(req.body);
@@ -1373,6 +1588,10 @@ async function startServer(): Promise<void> {
   });
 
   app.delete('/api/alerts/:id', requireAuth, async (req: AuthRequest, res) => {
+    if (!RECORD_ID_REGEX.test(req.params.id)) {
+      res.status(400).json({ error: 'Invalid alert identifier.' });
+      return;
+    }
     try {
       const alerts = await deleteUserAlert(req.user!.uid, req.params.id);
       res.json({ alerts });
@@ -1406,6 +1625,10 @@ async function startServer(): Promise<void> {
   });
 
   app.delete('/api/notifications/:id', requireAuth, async (req: AuthRequest, res) => {
+    if (!RECORD_ID_REGEX.test(req.params.id)) {
+      res.status(400).json({ error: 'Invalid notification identifier.' });
+      return;
+    }
     try {
       const notifications = await deleteUserNotification(req.user!.uid, req.params.id);
       res.json({ notifications });
@@ -1494,17 +1717,18 @@ async function startServer(): Promise<void> {
 
       res.json({ range, currency: vs, points });
     } catch (err) {
-      res.status(502).json({ error: 'Failed to compute portfolio history', details: String(err) });
+      console.error('Portfolio history fetch error:', err);
+      res.status(502).json({ error: 'Failed to compute portfolio history' });
     }
   });
 
   app.post('/api/portfolio/assets', requireAuth, async (req: AuthRequest, res) => {
     const schema = z.object({
-      coinId: z.string().min(1).max(80),
-      symbol: z.string().min(1).max(20),
-      name: z.string().min(1).max(80),
-      quantity: z.number().positive(),
-      averageBuyPrice: z.number().nonnegative(),
+      coinId: z.string().trim().toLowerCase().regex(COIN_ID_REGEX),
+      symbol: z.string().trim().min(1).max(20),
+      name: z.string().trim().min(1).max(80),
+      quantity: z.number().finite().positive().max(1e15),
+      averageBuyPrice: z.number().finite().nonnegative().max(1e15),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -1523,9 +1747,9 @@ async function startServer(): Promise<void> {
 
   app.post('/api/portfolio/sell', requireAuth, async (req: AuthRequest, res) => {
     const schema = z.object({
-      coinId: z.string().min(1).max(80),
-      quantity: z.number().positive(),
-      sellPriceUsd: z.number().nonnegative(),
+      coinId: z.string().trim().toLowerCase().regex(COIN_ID_REGEX),
+      quantity: z.number().finite().positive().max(1e15),
+      sellPriceUsd: z.number().finite().nonnegative().max(1e15),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -1547,6 +1771,10 @@ async function startServer(): Promise<void> {
   });
 
   app.delete('/api/portfolio/assets/:id', requireAuth, async (req: AuthRequest, res) => {
+    if (!RECORD_ID_REGEX.test(req.params.id)) {
+      res.status(400).json({ error: 'Invalid asset identifier.' });
+      return;
+    }
     try {
       const portfolio = await deletePortfolioAsset(req.user!.uid, req.params.id);
       res.json(portfolio);
@@ -1593,7 +1821,11 @@ async function startServer(): Promise<void> {
   });
 
   app.patch('/api/wallet/:id', requireAuth, async (req: AuthRequest, res) => {
-    const schema = z.object({ label: z.string().min(1).max(40) });
+    if (!RECORD_ID_REGEX.test(req.params.id)) {
+      res.status(400).json({ error: 'Invalid wallet identifier.' });
+      return;
+    }
+    const schema = z.object({ label: z.string().trim().min(1).max(40) });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Label is required.' });
@@ -1614,6 +1846,10 @@ async function startServer(): Promise<void> {
   });
 
   app.delete('/api/wallet/:id', requireAuth, async (req: AuthRequest, res) => {
+    if (!RECORD_ID_REGEX.test(req.params.id)) {
+      res.status(400).json({ error: 'Invalid wallet identifier.' });
+      return;
+    }
     try {
       const wallets = await deleteUserWallet(req.user!.uid, req.params.id);
       res.json({ wallets });
@@ -1628,11 +1864,25 @@ async function startServer(): Promise<void> {
   // HTTP Server + WebSocket Real-Time Engine + Administration (PostgreSQL)
   // ---------------------------------------------------------------------------
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({
+    server,
+    path: '/ws',
+    maxPayload: 16 * 1024,
+    verifyClient: (info, done) => {
+      const origin = typeof info.req.headers.origin === 'string' ? info.req.headers.origin : undefined;
+      const host =
+        (typeof info.req.headers['x-forwarded-host'] === 'string' &&
+          info.req.headers['x-forwarded-host']) ||
+        info.req.headers.host;
+      if (origin && !isSameRequestOrigin(origin, host)) {
+        done(false, 403, 'Cross-origin WebSocket connection rejected');
+        return;
+      }
+      done(true);
+    },
+  });
   const wsClients = new Map<WebSocket, { clientId: string; userId: string | null }>();
   let lastPriceBroadcastAt: string | null = null;
-
-  const adminLoginAttempts = new Map<string, { count: number; resetAt: number }>();
 
   app.get('/api/admin/status', async (req, res) => {
     try {
@@ -1650,9 +1900,13 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/admin/claim', async (req, res) => {
+  app.post('/api/admin/claim', adminAuthLimiter, async (req, res) => {
     const schema = z.object({
-      passcode: z.string().min(8, 'Admin passcode must be at least 8 characters').max(128),
+      passcode: z
+        .string()
+        .min(8, 'Admin passcode must be at least 8 characters')
+        .max(128)
+        .refine((val) => val.trim().length >= 8, 'Admin passcode cannot be whitespace only'),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -1666,7 +1920,11 @@ async function startServer(): Promise<void> {
         return;
       }
       const { hash, salt } = hashPasscode(parsed.data.passcode);
-      await saveAdminCredential(hash, salt);
+      const saved = await saveAdminCredential(hash, salt);
+      if (!saved) {
+        res.status(409).json({ error: 'Admin passcode is already configured.' });
+        return;
+      }
       res.status(201).json({ adminToken: createAdminToken() });
     } catch (err) {
       res.status(500).json({
@@ -1675,15 +1933,7 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/admin/login', async (req, res) => {
-    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-    const now = Date.now();
-    const record = adminLoginAttempts.get(clientIp);
-    if (record && record.resetAt > now && record.count >= 10) {
-      res.status(429).json({ error: 'Too many login attempts. Please wait 15 minutes.' });
-      return;
-    }
-
+  app.post('/api/admin/login', adminAuthLimiter, async (req, res) => {
     const schema = z.object({
       passcode: z.string().min(1, 'Passcode is required').max(128),
     });
@@ -1693,26 +1943,15 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const recordFailure = () => {
-      const prev = adminLoginAttempts.get(clientIp);
-      if (!prev || prev.resetAt <= now) {
-        adminLoginAttempts.set(clientIp, { count: 1, resetAt: now + 15 * 60_000 });
-      } else {
-        prev.count += 1;
-      }
-    };
-
     try {
       const envPass = process.env.ADMIN_PASSCODE?.trim();
       if (envPass) {
         const a = crypto.createHash('sha256').update(parsed.data.passcode).digest();
         const b = crypto.createHash('sha256').update(envPass).digest();
         if (!crypto.timingSafeEqual(a, b)) {
-          recordFailure();
           res.status(401).json({ error: 'Invalid admin passcode.' });
           return;
         }
-        adminLoginAttempts.delete(clientIp);
         res.json({ adminToken: createAdminToken() });
         return;
       }
@@ -1723,11 +1962,9 @@ async function startServer(): Promise<void> {
         return;
       }
       if (!verifyPasscode(parsed.data.passcode, stored.passwordHash, stored.passwordSalt)) {
-        recordFailure();
         res.status(401).json({ error: 'Invalid admin passcode.' });
         return;
       }
-      adminLoginAttempts.delete(clientIp);
       res.json({ adminToken: createAdminToken() });
     } catch (err) {
       res.status(500).json({
@@ -1864,6 +2101,10 @@ async function startServer(): Promise<void> {
   });
 
   app.delete('/api/admin/users/:id', requireAdmin, async (req, res) => {
+    if (!RECORD_ID_REGEX.test(req.params.id)) {
+      res.status(400).json({ error: 'Invalid user identifier.' });
+      return;
+    }
     const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith('Bearer ')) {
       const decoded = await verifyFirebaseBearerToken(authHeader.slice(7).trim());
@@ -1935,14 +2176,9 @@ async function startServer(): Promise<void> {
     }
   }
 
-  wss.on('connection', async (socket, req) => {
+  wss.on('connection', (socket) => {
     const clientId = crypto.randomUUID();
-    const reqUrl = new URL(req.url || '/ws', 'http://localhost');
-    const token = reqUrl.searchParams.get('token') || undefined;
-    const decoded = await verifyFirebaseBearerToken(token);
-    const userId = decoded?.uid || null;
-
-    wsClients.set(socket, { clientId, userId });
+    wsClients.set(socket, { clientId, userId: null });
     socket.send(
       JSON.stringify({
         type: 'connected',
@@ -1955,7 +2191,7 @@ async function startServer(): Promise<void> {
     socket.on('message', async (raw) => {
       try {
         const msg = JSON.parse(raw.toString()) as { type?: string; token?: string };
-        if (msg.type === 'auth') {
+        if (msg.type === 'auth' && typeof msg.token === 'string') {
           const verified = await verifyFirebaseBearerToken(msg.token);
           wsClients.set(socket, { clientId, userId: verified?.uid || null });
         }

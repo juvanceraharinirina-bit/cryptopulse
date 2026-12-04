@@ -41,7 +41,7 @@ function buildMarkdownReport(report: AiMarketReport, structured: AiReportStructu
     `# ${report.title}`,
     '',
     `- **Generated:** ${new Date(report.createdAt).toLocaleString()}`,
-    `- **Period:** ${report.period.toUpperCase()}`,
+    `- **Period:** ${(report.period || '24h').toUpperCase()}`,
     `- **Focus:** ${report.focus}`,
     `- **Market Regime:** ${report.marketRegime}`,
     '',
@@ -86,7 +86,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [period, setPeriod] = useState<'24h' | '7d' | '30d'>('24h');
   const [focus, setFocus] = useState<'global' | 'solana' | 'trending' | 'watchlist'>('global');
   const [language, setLanguage] = useState<'English' | 'French'>(() =>
-    defaultLanguage.toLowerCase().startsWith('fr') ? 'French' : 'English'
+    (defaultLanguage || 'English').toLowerCase().startsWith('fr') ? 'French' : 'English'
   );
 
   const [reports, setReports] = useState<AiMarketReport[]>([]);
@@ -488,7 +488,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                           {rep.title}
                         </div>
                         <div className="mt-1 text-[11px] font-mono text-slate-500">
-                          {rep.period.toUpperCase()} · {rep.focus} · {rep.marketRegime}
+                          {(rep.period || '24h').toUpperCase()} · {rep.focus || 'global'} · {rep.marketRegime || 'Neutral'}
                         </div>
                         <div className="mt-0.5 text-[10px] text-slate-400">
                           {formatRelativeTime(rep.createdAt)}
@@ -728,9 +728,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                             </span>
                             <span
                               className={`text-[11px] font-mono font-semibold ${
-                                t.bias.toLowerCase().includes('bull')
+                                (t.bias || '').toLowerCase().includes('bull')
                                   ? 'text-emerald-500'
-                                  : t.bias.toLowerCase().includes('bear')
+                                  : (t.bias || '').toLowerCase().includes('bear')
                                     ? 'text-rose-500'
                                     : 'text-slate-500'
                               }`}

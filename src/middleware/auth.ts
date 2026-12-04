@@ -10,7 +10,7 @@ export interface AuthRequest extends Request {
 export async function verifyFirebaseBearerToken(
   token: string | undefined
 ): Promise<DecodedIdToken | null> {
-  if (!token) return null;
+  if (!token || token.length > 4096 || token.split('.').length !== 3) return null;
   try {
     return await adminAuth.verifyIdToken(token);
   } catch {
@@ -30,8 +30,8 @@ export const requireAuth = async (
   }
 
   const token = authHeader.slice(7).trim();
-  if (!token) {
-    res.status(401).json({ error: 'Unauthorized: Missing token' });
+  if (!token || token.length > 4096 || token.split('.').length !== 3) {
+    res.status(401).json({ error: 'Unauthorized: Missing or malformed token' });
     return;
   }
 

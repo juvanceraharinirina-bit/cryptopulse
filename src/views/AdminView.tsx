@@ -400,7 +400,7 @@ export const AdminView: React.FC = () => {
                           : 'text-amber-500'
                     }
                   >
-                    {svc.status.toUpperCase()}
+                    {(svc.status || 'unknown').toUpperCase()}
                   </span>
                   {svc.latencyMs !== null && (
                     <span className="text-slate-500"> · {svc.latencyMs}ms</span>
@@ -625,7 +625,7 @@ export const AdminView: React.FC = () => {
                           log.status === 'error' ? 'text-rose-500' : 'text-emerald-500'
                         }`}
                       >
-                        {log.statusCode ?? log.status.toUpperCase()}
+                        {log.statusCode ?? (log.status || 'ok').toUpperCase()}
                       </td>
                       <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-500">
                         {log.latencyMs}ms
@@ -667,7 +667,7 @@ export const AdminView: React.FC = () => {
                   </div>
                   <div className="mt-0.5 text-[11px] font-mono text-slate-500 flex items-center justify-between gap-2">
                     <span>
-                      {rep.period.toUpperCase()} · {rep.focus} · {rep.marketRegime}
+                      {(rep.period || '24h').toUpperCase()} · {rep.focus || 'global'} · {rep.marketRegime || 'Neutral'}
                     </span>
                     <span className="text-slate-400">{formatRelativeTime(rep.createdAt)}</span>
                   </div>

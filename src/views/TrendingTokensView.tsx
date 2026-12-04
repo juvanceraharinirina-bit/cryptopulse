@@ -195,7 +195,7 @@ export const TrendingTokensView: React.FC<TrendingTokensViewProps> = ({
                           {item.name}
                         </div>
                         <div className="text-[11px] font-mono text-slate-500">
-                          #{idx + 1} Trending · {item.symbol.toUpperCase()}
+                          #{idx + 1} Trending · {(item.symbol || '').toUpperCase()}
                           {item.market_cap_rank ? ` · Rank #${item.market_cap_rank}` : ''}
                         </div>
                       </div>

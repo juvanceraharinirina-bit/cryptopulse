@@ -302,7 +302,7 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
                     : coins
                   ).map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.name} ({c.symbol.toUpperCase()})
+                      {c.name} ({(c.symbol || '').toUpperCase()})
                     </option>
                   ))}
                 </select>
@@ -522,7 +522,7 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
               Asset Allocation
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Distribution by live {currency.toUpperCase()} value
+              Distribution by live {(currency || 'usd').toUpperCase()} value
             </p>
           </div>
 
