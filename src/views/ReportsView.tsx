@@ -78,6 +78,13 @@ function downloadBlob(filename: string, content: string, mimeType: string): void
   URL.revokeObjectURL(url);
 }
 
+function resolveUiLanguage(lang?: string): 'English' | 'French' | 'Malagasy' {
+  const lower = (lang || '').trim().toLowerCase();
+  if (lower.startsWith('fr')) return 'French';
+  if (lower.startsWith('mg') || lower.includes('malagasy')) return 'Malagasy';
+  return 'English';
+}
+
 export const ReportsView: React.FC<ReportsViewProps> = ({
   isAuthenticated,
   defaultLanguage,
@@ -85,9 +92,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 }) => {
   const [period, setPeriod] = useState<'24h' | '7d' | '30d'>('24h');
   const [focus, setFocus] = useState<'global' | 'solana' | 'trending' | 'watchlist'>('global');
-  const [language, setLanguage] = useState<'English' | 'French'>(() =>
-    (defaultLanguage || 'English').toLowerCase().startsWith('fr') ? 'French' : 'English'
+  const [language, setLanguage] = useState<'English' | 'French' | 'Malagasy'>(() =>
+    resolveUiLanguage(defaultLanguage)
   );
+
+  useEffect(() => {
+    setLanguage(resolveUiLanguage(defaultLanguage));
+  }, [defaultLanguage]);
 
   const [reports, setReports] = useState<AiMarketReport[]>([]);
   const [dailyReports, setDailyReports] = useState<AiMarketReport[]>([]);
@@ -95,23 +106,25 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [activeReport, setActiveReport] = useState<AiMarketReport | null>(null);
   const [loadingList, setLoadingList] = useState(false);
   const [loadingDaily, setLoadingDaily] = useState(true);
+  const [dailyError, setDailyError] = useState('');
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState('');
   const [statusNotice, setStatusNotice] = useState('');
 
   const loadDaily = useCallback(async () => {
     setLoadingDaily(true);
+    setDailyError('');
     try {
       const res = await api.getDailyIntelligence(language);
       setHasGeminiKey(res.hasGeminiKey);
       setDailyReports(res.recentDaily);
       if (res.todayReport) {
-        setActiveReport((prev) => prev || res.todayReport);
+        setActiveReport(res.todayReport);
       } else if (res.recentDaily.length > 0) {
         setActiveReport((prev) => prev || res.recentDaily[0]);
       }
-    } catch {
-      // Keep UI responsive
+    } catch (err) {
+      setDailyError(err instanceof Error ? err.message : 'Unable to load daily briefing.');
     } finally {
       setLoadingDaily(false);
     }
@@ -332,12 +345,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 Report Language
               </label>
               <div className="flex gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800">
-                {(['English', 'French'] as const).map((lang) => (
+                {(['English', 'French', 'Malagasy'] as const).map((lang) => (
                   <button
                     key={lang}
                     type="button"
                     onClick={() => setLanguage(lang)}
-                    className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                    className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                       language === lang
                         ? 'bg-white dark:bg-[#171E2E] text-slate-900 dark:text-white font-semibold shadow-xs'
                         : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
@@ -354,7 +367,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 type="button"
                 disabled={generating}
                 onClick={handleGenerate}
-                className="btn-primary w-full py-2.5 px-4 text-xs rounded-xl"
+                className="btn-primary w-full py-2.5 px-4 text-xs rounded-xl whitespace-nowrap shrink-0"
               >
                 <Sparkles className={`w-3.5 h-3.5 ${generating ? 'animate-spin' : ''}`} />
                 <span>{generating ? 'Synthesizing Live Data...' : 'Generate AI Report'}</span>
@@ -391,9 +404,24 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             </div>
 
             {loadingDaily ? (
-              <div className="p-6 flex items-center justify-center gap-2 text-xs text-slate-500">
-                <span>Loading today&apos;s briefing</span>
-                <AnimatedThreeDots variant="wave" size="sm" dotClassName="bg-emerald-500" />
+              <div className="p-4 space-y-3 animate-pulse">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="space-y-1.5">
+                    <div className="h-2.5 w-24 rounded bg-slate-200 dark:bg-slate-800" />
+                    <div className="h-3.5 w-full rounded bg-slate-100 dark:bg-slate-800/60" />
+                  </div>
+                ))}
+              </div>
+            ) : dailyError ? (
+              <div className="p-4 text-xs text-rose-500 space-y-2">
+                <p>{dailyError}</p>
+                <button
+                  type="button"
+                  onClick={() => void loadDaily()}
+                  className="btn-secondary px-3 py-1 text-xs rounded-lg"
+                >
+                  Retry Daily Brief
+                </button>
               </div>
             ) : dailyReports.length === 0 ? (
               <div className="p-4 text-xs text-slate-500 space-y-2">
@@ -552,12 +580,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       type="button"
                       onClick={() =>
                         downloadBlob(
-                          `solana-pulse-report-${activeReport.period}.md`,
+                          `cryptopulse-report-${activeReport.period}.md`,
                           buildMarkdownReport(activeReport, structured),
                           'text/markdown;charset=utf-8'
                         )
                       }
-                      className="btn-secondary px-3 py-1.5 text-xs rounded-lg"
+                      className="btn-secondary px-3 py-1.5 text-xs rounded-lg whitespace-nowrap shrink-0"
                     >
                       <Download className="w-3.5 h-3.5" />
                       <span>Export .MD</span>
@@ -566,7 +594,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       type="button"
                       onClick={() =>
                         downloadBlob(
-                          `solana-pulse-report-${activeReport.period}.json`,
+                          `cryptopulse-report-${activeReport.period}.json`,
                           JSON.stringify(
                             {
                               report: activeReport,
@@ -579,7 +607,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                           'application/json;charset=utf-8'
                         )
                       }
-                      className="btn-secondary px-3 py-1.5 text-xs rounded-lg"
+                      className="btn-secondary px-3 py-1.5 text-xs rounded-lg whitespace-nowrap shrink-0"
                     >
                       <FileJson className="w-3.5 h-3.5" />
                       <span>Export .JSON</span>
@@ -587,30 +615,30 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   </div>
                 </div>
 
-                {/* Verified Snapshot Strip */}
+                {/* Verified Snapshot Strip (flat hairline dividers, single elevation) */}
                 {snapshotMetrics?.global && (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-lg bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3.5 text-xs">
-                    <div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80 dark:divide-slate-800/80 border-y border-slate-200/80 dark:border-slate-800/80 py-3 text-xs">
+                    <div className="py-1 sm:pr-4">
                       <div className="text-[11px] text-slate-500">Global Cap</div>
-                      <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                      <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white mt-0.5">
                         ${((snapshotMetrics.global.totalMarketCapUsd ?? 0) / 1e12).toFixed(2)}T
                       </div>
                     </div>
-                    <div>
+                    <div className="py-1 sm:px-4">
                       <div className="text-[11px] text-slate-500">24h Volume</div>
-                      <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                      <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white mt-0.5">
                         ${((snapshotMetrics.global.totalVolumeUsd ?? 0) / 1e9).toFixed(1)}B
                       </div>
                     </div>
-                    <div>
+                    <div className="py-1 sm:px-4">
                       <div className="text-[11px] text-slate-500">BTC / SOL Share</div>
-                      <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                      <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white mt-0.5">
                         {snapshotMetrics.global.btcDominancePct}% / {snapshotMetrics.global.solDominancePct}%
                       </div>
                     </div>
-                    <div>
+                    <div className="py-1 sm:pl-4">
                       <div className="text-[11px] text-slate-500">Sentiment</div>
-                      <div className="font-mono font-semibold tabular-nums text-blue-500">
+                      <div className="font-mono font-semibold tabular-nums text-blue-500 mt-0.5">
                         {snapshotMetrics.global.sentimentIndex}/100 ({snapshotMetrics.global.sentimentLabel})
                       </div>
                     </div>
@@ -619,14 +647,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
                 {/* Underlying Market Movements & Data Drivers */}
                 {(snapshotMetrics?.gainers?.length || snapshotMetrics?.volumeLeaders?.length) && (
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                  <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-200/80 dark:divide-slate-800/80 border-b border-slate-200/80 dark:border-slate-800/80 pb-5 text-xs">
                     {snapshotMetrics.gainers && snapshotMetrics.gainers.length > 0 && (
-                      <div className="rounded-lg bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3 space-y-1.5">
+                      <div className="py-2 md:py-0 md:pr-5 space-y-1.5">
                         <div className="text-[11px] font-mono uppercase text-emerald-500 font-semibold">
                           Top 24h Gainers
                         </div>
                         {snapshotMetrics.gainers.slice(0, 3).map((g) => (
-                          <div key={g.symbol} className="flex items-center justify-between font-mono">
+                          <div key={g.symbol} className="flex items-center justify-between font-mono tabular-nums">
                             <span className="text-slate-800 dark:text-slate-200 font-semibold">
                               {g.symbol}
                             </span>
@@ -639,12 +667,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     )}
 
                     {snapshotMetrics.losers && snapshotMetrics.losers.length > 0 && (
-                      <div className="rounded-lg bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3 space-y-1.5">
+                      <div className="py-2 md:py-0 md:px-5 space-y-1.5">
                         <div className="text-[11px] font-mono uppercase text-rose-500 font-semibold">
                           Top 24h Drawdowns
                         </div>
                         {snapshotMetrics.losers.slice(0, 3).map((l) => (
-                          <div key={l.symbol} className="flex items-center justify-between font-mono">
+                          <div key={l.symbol} className="flex items-center justify-between font-mono tabular-nums">
                             <span className="text-slate-800 dark:text-slate-200 font-semibold">
                               {l.symbol}
                             </span>
@@ -657,12 +685,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     )}
 
                     {snapshotMetrics.volumeLeaders && snapshotMetrics.volumeLeaders.length > 0 && (
-                      <div className="rounded-lg bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3 space-y-1.5">
+                      <div className="py-2 md:py-0 md:pl-5 space-y-1.5">
                         <div className="text-[11px] font-mono uppercase text-blue-500 font-semibold">
                           Volume Turnover Drivers
                         </div>
                         {snapshotMetrics.volumeLeaders.slice(0, 3).map((v) => (
-                          <div key={v.symbol} className="flex items-center justify-between font-mono">
+                          <div key={v.symbol} className="flex items-center justify-between font-mono tabular-nums">
                             <span className="text-slate-800 dark:text-slate-200 font-semibold">
                               {v.symbol}
                             </span>
@@ -716,12 +744,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     <h3 className="text-xs font-mono uppercase tracking-wider text-slate-500 mb-2">
                       Key Trends Identified
                     </h3>
-                    <div className="space-y-2.5">
+                    <div className="divide-y divide-slate-200/80 dark:divide-slate-800/80 border-t border-slate-200/80 dark:border-slate-800/80">
                       {structured.keyTrends.map((t, idx) => (
-                        <div
-                          key={`${t.heading}-${idx}`}
-                          className="rounded-lg bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3.5"
-                        >
+                        <div key={`${t.heading}-${idx}`} className="py-3">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-xs font-semibold text-slate-900 dark:text-white">
                               {t.heading}

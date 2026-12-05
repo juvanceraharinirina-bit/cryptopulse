@@ -69,6 +69,13 @@ export interface GenerateReportInput {
   watchlistCoins?: MarketCoin[];
 }
 
+export function normalizeAiLanguage(language?: string): 'English' | 'French' | 'Malagasy' {
+  const lower = (language || '').trim().toLowerCase();
+  if (lower.startsWith('fr')) return 'French';
+  if (lower.startsWith('mg') || lower.includes('malagasy')) return 'Malagasy';
+  return 'English';
+}
+
 export async function generateMarketIntelligenceReport(input: GenerateReportInput): Promise<{
   title: string;
   marketRegime: string;
@@ -201,10 +208,10 @@ export async function generateMarketIntelligenceReport(input: GenerateReportInpu
     })),
   };
 
-  const targetLang = input.language?.toLowerCase().startsWith('fr') ? 'French' : 'English';
+  const targetLang = normalizeAiLanguage(input.language);
 
   const prompt = [
-    `You are an institutional crypto & Solana ecosystem market analyst for Solana Pulse.`,
+    `You are an institutional crypto & Solana ecosystem market analyst for CryptoPulse.`,
     `Write the entire report in ${targetLang}.`,
     `Analyze ONLY the verified live market snapshot JSON below (source: CoinGecko API & Solana On-Chain Pools). Explain the primary market movements and the concrete data drivers (volume turnover, dominance shifts, sector rotation, and Solana liquidity/survival) that explain them. Do not invent any prices, percentages, or statistics that are not in this payload.`,
     input.isDailyAuto
@@ -290,7 +297,7 @@ export async function generateMarketIntelligenceReport(input: GenerateReportInpu
     });
 
     return {
-      title: parsed.title || `Solana Pulse ${input.period.toUpperCase()} Market Report`,
+      title: parsed.title || `CryptoPulse ${input.period.toUpperCase()} Market Report`,
       marketRegime: parsed.marketRegime || input.globalData.fear_greed_label,
       summary: parsed.summary || '',
       structured: {
@@ -327,7 +334,7 @@ export async function explainSolanaTokenVitality(
 }> {
   const startedAt = Date.now();
   const ai = getGeminiClient();
-  const targetLang = language.toLowerCase().startsWith('fr') ? 'French' : 'English';
+  const targetLang = normalizeAiLanguage(language);
 
   const snapshot = {
     symbol: report.symbol,

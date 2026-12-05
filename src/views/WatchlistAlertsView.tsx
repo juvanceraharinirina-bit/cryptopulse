@@ -102,6 +102,7 @@ export const WatchlistAlertsView: React.FC<WatchlistAlertsViewProps> = ({
   const [condition, setCondition] = useState<AlertCondition>('ABOVE');
   const [frequency, setFrequency] = useState<AlertFrequency>('ONE_TIME');
   const [savingAlert, setSavingAlert] = useState(false);
+  const [alertError, setAlertError] = useState('');
   const [checkingLive, setCheckingLive] = useState(false);
   const [desktopPermission, setDesktopPermission] = useState(() =>
     getBrowserNotificationPermission()
@@ -187,9 +188,13 @@ export const WatchlistAlertsView: React.FC<WatchlistAlertsViewProps> = ({
     e.preventDefault();
     if (!selectedAlertCoin) return;
     const num = parseFloat(targetPrice || String(currentLivePrice));
-    if (!num || num <= 0) return;
+    if (!num || num <= 0) {
+      setAlertError('Enter a valid target price greater than 0.');
+      return;
+    }
 
     setSavingAlert(true);
+    setAlertError('');
     try {
       await onCreateAlert({
         coinId: selectedAlertCoin.id,
@@ -201,6 +206,8 @@ export const WatchlistAlertsView: React.FC<WatchlistAlertsViewProps> = ({
         frequency,
       });
       setTargetPrice('');
+    } catch (err) {
+      setAlertError(err instanceof Error ? err.message : 'Unable to create price alert.');
     } finally {
       setSavingAlert(false);
     }
@@ -208,10 +215,18 @@ export const WatchlistAlertsView: React.FC<WatchlistAlertsViewProps> = ({
 
   async function handleSaveInlineEdit(alertId: string): Promise<void> {
     const num = parseFloat(editingPrice);
-    if (!num || num <= 0) return;
-    await onUpdateAlertPrice(alertId, num);
-    setEditingAlertId(null);
-    setEditingPrice('');
+    if (!num || num <= 0) {
+      setAlertError('Target price must be greater than 0.');
+      return;
+    }
+    setAlertError('');
+    try {
+      await onUpdateAlertPrice(alertId, num);
+      setEditingAlertId(null);
+      setEditingPrice('');
+    } catch (err) {
+      setAlertError(err instanceof Error ? err.message : 'Unable to update alert target price.');
+    }
   }
 
   const selectedCoinPct = selectedAlertCoin?.price_change_percentage_24h ?? 0;
@@ -628,10 +643,16 @@ export const WatchlistAlertsView: React.FC<WatchlistAlertsViewProps> = ({
             </p>
           )}
 
+          {alertError && (
+            <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-xs text-rose-500">
+              {alertError}
+            </div>
+          )}
+
           <button
             type="submit"
             disabled={savingAlert}
-            className="btn-emerald w-full py-2.5 px-4 text-sm rounded-xl"
+            className="btn-emerald w-full py-2.5 px-4 text-sm rounded-xl whitespace-nowrap shrink-0"
           >
             <BellRing className="w-4 h-4" />
             <span>{savingAlert ? 'Creating Alert...' : '+ Add Price Alert'}</span>
@@ -715,7 +736,7 @@ export const WatchlistAlertsView: React.FC<WatchlistAlertsViewProps> = ({
                 No price alerts configured. Use the builder on the left to add one.
               </p>
             ) : (
-              <div className="space-y-2.5">
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
                 {alerts.map((alert) => {
                   const isEditing = editingAlertId === alert.id;
                   const alertCurr: CurrencyCode = alert.currency || 'usd';
@@ -728,7 +749,7 @@ export const WatchlistAlertsView: React.FC<WatchlistAlertsViewProps> = ({
                   return (
                     <div
                       key={alert.id}
-                      className={`rounded-xl bg-slate-50/80 dark:bg-[#0D1119] border border-slate-200/80 dark:border-slate-800/90 px-4 py-3.5 flex items-center justify-between gap-4 transition-colors ${
+                      className={`py-3.5 px-1 flex items-center justify-between gap-4 transition-colors ${
                         flash === 'up'
                           ? 'price-flash-up'
                           : flash === 'down'

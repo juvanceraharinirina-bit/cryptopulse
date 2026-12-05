@@ -30,6 +30,7 @@ export const QuickAlertModal: React.FC<QuickAlertModalProps> = ({
   const [condition, setCondition] = useState<AlertCondition>('ABOVE');
   const [frequency, setFrequency] = useState<AlertFrequency>('ONE_TIME');
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
 
   const livePrice = coin?.current_price || 0;
 
@@ -44,6 +45,7 @@ export const QuickAlertModal: React.FC<QuickAlertModalProps> = ({
       setTargetPrice(formatEditableTarget(target));
       setCondition('ABOVE');
       setFrequency('ONE_TIME');
+      setError('');
     }
   }, [coin?.id, currency]);
 
@@ -52,15 +54,20 @@ export const QuickAlertModal: React.FC<QuickAlertModalProps> = ({
     const val = livePrice * (1 + pct / 100);
     setTargetPrice(formatEditableTarget(val));
     setCondition(pct >= 0 ? 'ABOVE' : 'BELOW');
+    setError('');
   }
 
   async function handleSubmit(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     if (!coin) return;
     const num = parseFloat(targetPrice);
-    if (!num || num <= 0) return;
+    if (!num || num <= 0) {
+      setError('Enter a valid target price greater than 0.');
+      return;
+    }
 
     setSubmitting(true);
+    setError('');
     try {
       await onCreateAlert({
         coinId: coin.id,
@@ -72,6 +79,8 @@ export const QuickAlertModal: React.FC<QuickAlertModalProps> = ({
         frequency,
       });
       onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save price alert.');
     } finally {
       setSubmitting(false);
     }
@@ -199,10 +208,16 @@ export const QuickAlertModal: React.FC<QuickAlertModalProps> = ({
                 </p>
               )}
 
+              {error && (
+                <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-xs text-rose-400">
+                  {error}
+                </div>
+              )}
+
               <button
                 type="submit"
                 disabled={submitting}
-                className="btn-emerald w-full py-2.5 px-4 rounded-xl text-sm"
+                className="btn-emerald w-full py-2.5 px-4 rounded-xl text-sm whitespace-nowrap shrink-0"
               >
                 <BellRing className="w-4 h-4" />
                 {submitting ? 'Saving Alert...' : '+ Add Price Alert'}

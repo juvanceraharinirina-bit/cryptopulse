@@ -1,11 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { motion } from 'motion/react';
 import {
   Activity,
-  ArrowDownRight,
   ArrowLeft,
   ArrowRight,
-  ArrowUpRight,
   BarChart3,
   BellPlus,
   ChevronRight,
@@ -21,7 +19,6 @@ import {
 } from 'lucide-react';
 import { CoinGeckoAttribution, CoinLogo, MiniSparkline } from '../components/CoinBadge';
 import {
-  AnimatedThreeDots,
   EASE_SETTLE,
   MotionSection,
   ThreeDotActionMenu,
@@ -95,15 +92,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 }) => {
   const [inspectInput, setInspectInput] = useState('');
 
-  // Live Solana Pulse intelligence state
+  // Live CryptoPulse Solana intelligence state
   const [survival, setSurvival] = useState<TokenSurvivalSummary | null>(null);
   const [survivalLoading, setSurvivalLoading] = useState(true);
+  const [survivalError, setSurvivalError] = useState('');
   const [survivalFilter, setSurvivalFilter] = useState<
     'all' | 'healthy_liquidity' | 'new_launch' | 'day_7_cohort' | 'illiquid'
   >('all');
   const [survivalSearch, setSurvivalSearch] = useState('');
 
   const [narrativesData, setNarrativesData] = useState<SolanaNarrativesResponse | null>(null);
+  const [narrativesLoading, setNarrativesLoading] = useState(true);
+  const [narrativesError, setNarrativesError] = useState('');
   const [dailyBrief, setDailyBrief] = useState<AiMarketReport | null>(null);
 
   // Secondary Solana / Global Market Table
@@ -111,28 +111,56 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [tableSearch, setTableSearch] = useState('');
   const [tablePage, setTablePage] = useState(1);
 
+  function loadNarratives(): void {
+    setNarrativesLoading(true);
+    setNarrativesError('');
+    api
+      .getSolanaNarratives()
+      .then((res) => setNarrativesData(res))
+      .catch((err) => {
+        setNarrativesError(
+          err instanceof Error ? err.message : 'Unable to load Solana narrative rotation.'
+        );
+      })
+      .finally(() => setNarrativesLoading(false));
+  }
+
   useEffect(() => {
     let cancelled = false;
     setSurvivalLoading(true);
+    setSurvivalError('');
     api
       .getSolanaSurvival(false)
       .then((res) => {
         if (!cancelled) setSurvival(res);
       })
-      .catch(() => {
-        // Keep clean empty fallback
+      .catch((err) => {
+        if (!cancelled) {
+          setSurvivalError(
+            err instanceof Error ? err.message : 'Unable to scan Solana launch cohorts right now.'
+          );
+        }
       })
       .finally(() => {
         if (!cancelled) setSurvivalLoading(false);
       });
 
+    setNarrativesLoading(true);
+    setNarrativesError('');
     api
       .getSolanaNarratives()
       .then((res) => {
         if (!cancelled) setNarrativesData(res);
       })
-      .catch(() => {
-        // Optional secondary rail
+      .catch((err) => {
+        if (!cancelled) {
+          setNarrativesError(
+            err instanceof Error ? err.message : 'Unable to load Solana narrative rotation.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setNarrativesLoading(false);
       });
 
     api
@@ -151,11 +179,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   function handleRefreshSurvival(): void {
     setSurvivalLoading(true);
+    setSurvivalError('');
     api
       .getSolanaSurvival(true)
       .then((res) => setSurvival(res))
-      .catch(() => {
-        // Retain current cohort state
+      .catch((err) => {
+        setSurvivalError(
+          err instanceof Error ? err.message : 'Unable to refresh Solana cohort telemetry.'
+        );
       })
       .finally(() => setSurvivalLoading(false));
   }
@@ -265,7 +296,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span>Historical Launch Cohorts</span>
               </div>
               <h1 className="text-xl sm:text-2xl font-display font-bold tracking-tight text-slate-900 dark:text-white text-balance">
-                Solana Pulse — Token Lifecycle &amp; Liquidity Intelligence
+                CryptoPulse — Solana Lifecycle &amp; Liquidity Intelligence
               </h1>
               <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
                 Track newly launched Solana tokens, audit real DEX pool liquidity retention at 7 and 30 days, and verify via live on-chain RPC data whether any token remains active.
@@ -420,7 +451,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     type="button"
                     disabled={survivalLoading}
                     onClick={handleRefreshSurvival}
-                    className="btn-secondary px-3 py-1.5 text-xs rounded-xl whitespace-nowrap"
+                    className="btn-secondary px-3 py-1.5 text-xs rounded-xl whitespace-nowrap shrink-0"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${survivalLoading ? 'animate-spin' : ''}`} />
                     <span>{survivalLoading ? 'Scanning...' : 'Scan Launches'}</span>
@@ -428,7 +459,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <button
                     type="button"
                     onClick={onNavigateAnalytics}
-                    className="btn-primary px-3 py-1.5 text-xs rounded-xl whitespace-nowrap"
+                    className="btn-primary px-3 py-1.5 text-xs rounded-xl whitespace-nowrap shrink-0"
                   >
                     <span>Full Lab</span>
                     <ChevronRight className="w-3.5 h-3.5" />
@@ -494,11 +525,47 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
                     {survivalLoading && !survival ? (
+                      Array.from({ length: 6 }).map((_, idx) => (
+                        <tr key={`dsk-${idx}`} className="animate-pulse">
+                          <td className="py-3 pl-4 pr-3">
+                            <div className="space-y-1.5">
+                              <div className="w-28 h-3 rounded bg-slate-200 dark:bg-slate-800" />
+                              <div className="w-20 h-2.5 rounded bg-slate-100 dark:bg-slate-800/70" />
+                            </div>
+                          </td>
+                          <td className="py-3 px-2.5">
+                            <div className="ml-auto w-8 h-3 rounded bg-slate-200 dark:bg-slate-800" />
+                          </td>
+                          <td className="py-3 px-2.5">
+                            <div className="ml-auto w-14 h-3 rounded bg-slate-200 dark:bg-slate-800" />
+                          </td>
+                          <td className="py-3 px-2.5">
+                            <div className="ml-auto w-14 h-3 rounded bg-slate-100 dark:bg-slate-800/70" />
+                          </td>
+                          <td className="py-3 px-2.5 hidden sm:table-cell">
+                            <div className="ml-auto w-16 h-3 rounded bg-slate-100 dark:bg-slate-800/70" />
+                          </td>
+                          <td className="py-3 px-2.5">
+                            <div className="ml-auto w-20 h-3 rounded bg-slate-200 dark:bg-slate-800" />
+                          </td>
+                          <td className="py-3 pl-2 pr-4">
+                            <div className="ml-auto w-14 h-6 rounded bg-slate-100 dark:bg-slate-800/70" />
+                          </td>
+                        </tr>
+                      ))
+                    ) : survivalError && !survival ? (
                       <tr>
-                        <td colSpan={7} className="px-4 py-12 text-center">
-                          <div className="inline-flex items-center gap-2 text-xs text-slate-500">
-                            <span>Scanning Solana DEX launches</span>
-                            <AnimatedThreeDots variant="wave" size="sm" dotClassName="bg-emerald-500" />
+                        <td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500">
+                          <div className="flex flex-col items-center gap-2.5">
+                            <span>{survivalError}</span>
+                            <button
+                              type="button"
+                              onClick={handleRefreshSurvival}
+                              className="btn-secondary px-3 py-1.5 text-xs rounded-lg whitespace-nowrap shrink-0"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              <span>Retry Survival Scan</span>
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -670,14 +737,40 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-sm">
                     {loading && pagedCoins.length === 0 ? (
-                      <tr>
-                        <td colSpan={8} className="px-4 py-10 text-center">
-                          <div className="inline-flex items-center gap-2 text-xs text-slate-500">
-                            <span>Loading Solana market stream</span>
-                            <AnimatedThreeDots variant="wave" size="sm" dotClassName="bg-blue-500" />
-                          </div>
-                        </td>
-                      </tr>
+                      Array.from({ length: 5 }).map((_, idx) => (
+                        <tr key={`msk-${idx}`} className="animate-pulse">
+                          <td className="py-3 pl-4 pr-2">
+                            <div className="w-4 h-4 rounded bg-slate-200 dark:bg-slate-800" />
+                          </td>
+                          <td className="py-3 px-2">
+                            <div className="w-4 h-3 rounded bg-slate-200 dark:bg-slate-800" />
+                          </td>
+                          <td className="py-3 px-3">
+                            <div className="flex items-center gap-2.5">
+                              <div className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800" />
+                              <div className="space-y-1">
+                                <div className="w-20 h-3 rounded bg-slate-200 dark:bg-slate-800" />
+                                <div className="w-10 h-2.5 rounded bg-slate-100 dark:bg-slate-800/70" />
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3 px-3">
+                            <div className="ml-auto w-16 h-3 rounded bg-slate-200 dark:bg-slate-800" />
+                          </td>
+                          <td className="py-3 px-3">
+                            <div className="ml-auto w-12 h-3 rounded bg-slate-200 dark:bg-slate-800" />
+                          </td>
+                          <td className="py-3 px-3 hidden sm:table-cell">
+                            <div className="ml-auto w-16 h-3 rounded bg-slate-100 dark:bg-slate-800/70" />
+                          </td>
+                          <td className="py-3 px-3 hidden md:table-cell">
+                            <div className="ml-auto w-16 h-5 rounded bg-slate-100 dark:bg-slate-800/70" />
+                          </td>
+                          <td className="py-3 pl-2 pr-4">
+                            <div className="ml-auto w-6 h-6 rounded bg-slate-100 dark:bg-slate-800/70" />
+                          </td>
+                        </tr>
+                      ))
                     ) : pagedCoins.length === 0 ? (
                       <tr>
                         <td colSpan={8} className="px-4 py-8 text-center text-xs text-slate-500">
@@ -852,7 +945,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </button>
               </div>
 
-              {narrativesData ? (
+              {narrativesLoading && !narrativesData ? (
+                <div className="space-y-3 py-1">
+                  {Array.from({ length: 4 }).map((_, i) => (
+                    <div key={i} className="h-9 rounded bg-slate-100/70 dark:bg-slate-800/35 animate-pulse" />
+                  ))}
+                </div>
+              ) : narrativesError && !narrativesData ? (
+                <div className="py-6 flex flex-col items-center justify-center gap-2 text-center text-xs text-slate-500">
+                  <span>{narrativesError}</span>
+                  <button
+                    type="button"
+                    onClick={loadNarratives}
+                    className="btn-secondary px-2.5 py-1 text-xs rounded-lg whitespace-nowrap shrink-0"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : narrativesData ? (
                 <div className="space-y-2.5">
                   {narrativesData.narratives.slice(0, 5).map((item) => {
                     const up = item.weeklyShareDeltaBps >= 0;
@@ -883,7 +993,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
               ) : (
                 <div className="py-6 text-center text-xs text-slate-500">
-                  Loading weekly Solana sector rotation...
+                  No weekly Solana rotation metrics available.
                 </div>
               )}
             </section>

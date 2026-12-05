@@ -35,6 +35,7 @@ interface PortfolioViewProps {
   assets: PortfolioAsset[];
   activity: PortfolioActivity[];
   currency: CurrencyCode;
+  isAuthenticated?: boolean;
   priceFlashes?: Record<string, 'up' | 'down'>;
   onAddAsset: (payload: {
     coinId: string;
@@ -50,6 +51,7 @@ interface PortfolioViewProps {
   }) => Promise<void>;
   onDeleteAsset: (id: string) => Promise<void>;
   onSelectCoin: (coinId: string) => void;
+  onOpenAuthModal?: () => void;
 }
 
 const PIE_COLORS = ['#3B82F6', '#10B981', '#14F195', '#F59E0B', '#A855F7', '#EC4899'];
@@ -60,11 +62,13 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
   assets,
   activity,
   currency,
+  isAuthenticated = true,
   priceFlashes = {},
   onAddAsset,
   onSellAsset,
   onDeleteAsset,
   onSelectCoin,
+  onOpenAuthModal,
 }) => {
   const [range, setRange] = useState<'24H' | '1W' | '1M' | '1Y' | 'ALL'>('1M');
   const [showAddForm, setShowAddForm] = useState(false);
@@ -73,8 +77,11 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
   const [qtyInput, setQtyInput] = useState('10');
   const [buyPriceInput, setBuyPriceInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
   const [historyPoints, setHistoryPoints] = useState<PortfolioHistoryPoint[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+  const [historyReloadTick, setHistoryReloadTick] = useState(0);
 
   const coinMap = useMemo(() => new Map(coins.map((c) => [c.id, c])), [coins]);
 
@@ -145,25 +152,89 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
   useEffect(() => {
     if (assets.length === 0) {
       setHistoryPoints([]);
+      setHistoryError('');
       return;
     }
     let cancelled = false;
     setHistoryLoading(true);
-    api
-      .getPortfolioHistory(range, currency)
-      .then((res) => {
-        if (!cancelled) setHistoryPoints(res.points);
-      })
-      .catch(() => {
-        if (!cancelled) setHistoryPoints([]);
-      })
-      .finally(() => {
-        if (!cancelled) setHistoryLoading(false);
-      });
+    setHistoryError('');
+
+    if (isAuthenticated) {
+      api
+        .getPortfolioHistory(range, currency)
+        .then((res) => {
+          if (!cancelled) setHistoryPoints(res.points);
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setHistoryPoints([]);
+            setHistoryError(err instanceof Error ? err.message : 'Unable to compute portfolio history.');
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setHistoryLoading(false);
+        });
+    } else {
+      const days: '1' | '7' | '30' | '365' | 'max' =
+        range === '24H' ? '1' : range === '1W' ? '7' : range === '1M' ? '30' : range === '1Y' ? '365' : 'max';
+      const tracked = assets.slice(0, 8);
+      Promise.all(
+        tracked.map((a) =>
+          api
+            .getCoinHistory(a.coinId, days, currency)
+            .then((res) => ({ asset: a, points: res.points }))
+            .catch(() => ({ asset: a, points: [] }))
+        )
+      )
+        .then((seriesList) => {
+          if (cancelled) return;
+          const valid = seriesList.filter((s) => s.points.length > 0);
+          if (valid.length === 0) {
+            setHistoryPoints([]);
+            return;
+          }
+          const base = valid[0].points;
+          const step = Math.max(1, Math.floor(base.length / 40));
+          const points: PortfolioHistoryPoint[] = [];
+          for (let i = 0; i < base.length; i += step) {
+            const ts = base[i].timestamp;
+            let sum = 0;
+            for (const s of valid) {
+              const idx = Math.min(
+                s.points.length - 1,
+                Math.round((i / Math.max(1, base.length - 1)) * (s.points.length - 1))
+              );
+              const price = s.points[idx]?.price ?? 0;
+              sum += price * s.asset.quantity;
+            }
+            const d = new Date(ts);
+            const label =
+              range === '24H'
+                ? d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
+                : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+            points.push({
+              timestamp: ts,
+              label,
+              value: Number(sum.toFixed(currency === 'btc' ? 6 : 2)),
+            });
+          }
+          setHistoryPoints(points);
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setHistoryPoints([]);
+            setHistoryError(err instanceof Error ? err.message : 'Unable to compute portfolio history.');
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setHistoryLoading(false);
+        });
+    }
+
     return () => {
       cancelled = true;
     };
-  }, [range, currency, assetsSignature]);
+  }, [range, currency, assetsSignature, isAuthenticated, historyReloadTick]);
 
   const performanceSeries = useMemo(() => {
     if (historyPoints.length === 0) return [];
@@ -197,9 +268,13 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
           ? coin.current_price / usdToDisplayRate
           : 0);
     const enteredPrice = buyPriceInput ? parseFloat(buyPriceInput) : defaultUsdPrice;
-    if (!qty || qty <= 0 || Number.isNaN(enteredPrice) || enteredPrice < 0) return;
+    if (!qty || qty <= 0 || Number.isNaN(enteredPrice) || enteredPrice < 0) {
+      setFormError('Enter a positive quantity and valid unit price.');
+      return;
+    }
 
     setSubmitting(true);
+    setFormError('');
     try {
       if (tradeMode === 'SELL' && onSellAsset) {
         await onSellAsset({
@@ -220,6 +295,8 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
       setTradeMode('BUY');
       setQtyInput('10');
       setBuyPriceInput('');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to save portfolio transaction.');
     } finally {
       setSubmitting(false);
     }
@@ -227,6 +304,23 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {!isAuthenticated && (
+        <div className="rounded-xl bg-blue-500/8 border border-blue-500/25 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span className="text-slate-700 dark:text-slate-200">
+            Session Portfolio active — holdings and PnL calculate against live CoinGecko ticks and save in this browser. Sign in with Google to sync to your cloud account.
+          </span>
+          {onOpenAuthModal && (
+            <button
+              type="button"
+              onClick={onOpenAuthModal}
+              className="btn-primary px-3 py-1.5 text-xs rounded-lg whitespace-nowrap shrink-0"
+            >
+              Sign In to Sync
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Header Row */}
       <MotionSection>
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -240,8 +334,11 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => setShowAddForm((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-500 text-white transition-colors whitespace-nowrap"
+            onClick={() => {
+              setFormError('');
+              setShowAddForm((v) => !v);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-500 text-white transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
             Add Holding
@@ -367,6 +464,11 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
                 </button>
               </div>
             </div>
+            {formError && (
+              <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-xs text-rose-500">
+                {formError}
+              </div>
+            )}
           </motion.form>
         )}
       </AnimatePresence>
@@ -459,9 +561,26 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
 
             <div className="h-[220px] w-full">
               {historyLoading ? (
-                <div className="w-full h-full rounded-lg bg-slate-100/70 dark:bg-slate-800/30 flex items-center justify-center gap-2 text-xs text-slate-500">
-                  <span>Computing real portfolio history</span>
-                  <AnimatedThreeDots variant="wave" size="sm" dotClassName="bg-emerald-500" />
+                <div className="w-full h-full rounded-lg bg-slate-100/70 dark:bg-slate-800/30 p-4 flex flex-col justify-between animate-pulse">
+                  <div className="h-3 w-36 rounded bg-slate-200 dark:bg-slate-700/60" />
+                  <div className="flex items-end gap-2 h-32">
+                    <div className="flex-1 h-16 rounded bg-slate-200 dark:bg-slate-700/50" />
+                    <div className="flex-1 h-24 rounded bg-slate-200 dark:bg-slate-700/50" />
+                    <div className="flex-1 h-20 rounded bg-slate-200 dark:bg-slate-700/50" />
+                    <div className="flex-1 h-28 rounded bg-slate-200 dark:bg-slate-700/50" />
+                    <div className="flex-1 h-32 rounded bg-slate-200 dark:bg-slate-700/50" />
+                  </div>
+                </div>
+              ) : historyError ? (
+                <div className="w-full h-full rounded-lg bg-rose-500/5 border border-rose-500/20 flex flex-col items-center justify-center gap-2 text-xs text-rose-500">
+                  <span>{historyError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setHistoryReloadTick((v) => v + 1)}
+                    className="px-3 py-1 rounded-md border border-rose-500/30 hover:bg-rose-500/10 text-xs font-medium"
+                  >
+                    Retry Chart
+                  </button>
                 </div>
               ) : performanceSeries.length === 0 ? (
                 <div className="w-full h-full rounded-lg bg-slate-100/40 dark:bg-slate-800/20 flex items-center justify-center text-xs text-slate-500">

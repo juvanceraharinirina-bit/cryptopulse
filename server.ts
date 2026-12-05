@@ -963,8 +963,17 @@ async function startServer(): Promise<void> {
   ): Promise<AiMarketReport | null> {
     await ensureDatabaseSchema();
     const todayDate = new Date().toISOString().slice(0, 10);
+    const lowerLang = language.trim().toLowerCase();
+    const normalizedLang = lowerLang.startsWith('fr')
+      ? 'French'
+      : lowerLang.startsWith('mg') || lowerLang.includes('malagasy')
+      ? 'Malagasy'
+      : 'English';
+    const reportDateKey =
+      normalizedLang === 'English' ? todayDate : `${todayDate}:${normalizedLang.toLowerCase()}`;
+
     if (!forceRegenerate) {
-      const existing = await getDailyMarketReport(todayDate);
+      const existing = await getDailyMarketReport(reportDateKey);
       if (existing) return existing;
     }
 
@@ -1013,7 +1022,7 @@ async function startServer(): Promise<void> {
         const generated = await generateMarketIntelligenceReport({
           period: '24h',
           focus: 'global',
-          language,
+          language: normalizedLang,
           isDailyAuto: true,
           globalData,
           topCoins: topRes.coins,
@@ -1030,7 +1039,7 @@ async function startServer(): Promise<void> {
           title: generated.title,
           period: '24h',
           focus: 'global',
-          reportDate: todayDate,
+          reportDate: reportDateKey,
           marketRegime: generated.marketRegime,
           summary: generated.summary,
           content: JSON.stringify(generated.structured),

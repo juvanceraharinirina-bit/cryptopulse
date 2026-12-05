@@ -30,7 +30,6 @@ import {
 } from 'lucide-react';
 import { CoinGeckoAttribution, CoinLogo } from '../components/CoinBadge';
 import {
-  AnimatedThreeDots,
   EASE_SETTLE,
   MotionSection,
 } from '../components/MotionPrimitives';
@@ -85,6 +84,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   const [detail, setDetail] = useState<CoinDetail | null>(null);
   const [history, setHistory] = useState<CoinHistoryPoint[]>([]);
   const [loading, setLoading] = useState(true);
+  const [detailError, setDetailError] = useState('');
 
   // Solana Token Vitality & Lifecycle Inspector state
   const [vitalityInput, setVitalityInput] = useState(inspectedTokenQuery);
@@ -119,6 +119,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   const [poolSearch, setPoolSearch] = useState('');
   const [pools, setPools] = useState<SolanaPool[]>([]);
   const [poolsLoading, setPoolsLoading] = useState(true);
+  const [poolsError, setPoolsError] = useState('');
   const [selectedPool, setSelectedPool] = useState<SolanaPool | null>(null);
   const [ohlcvTf, setOhlcvTf] = useState<'minute' | 'hour' | 'day'>('hour');
   const [poolOhlcv, setPoolOhlcv] = useState<PoolOhlcvPoint[]>([]);
@@ -127,6 +128,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   // Solana Token Survival Tracker state
   const [survival, setSurvival] = useState<TokenSurvivalSummary | null>(null);
   const [survivalLoading, setSurvivalLoading] = useState(true);
+  const [survivalError, setSurvivalError] = useState('');
   const [survivalFilter, setSurvivalFilter] = useState<
     'all' | 'new_launch' | 'day_7_cohort' | 'day_30_plus' | 'healthy_liquidity' | 'illiquid'
   >('all');
@@ -189,9 +191,31 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     }
   }
 
+  function loadCoinDetailAndHistory(): void {
+    setLoading(true);
+    setDetailError('');
+    Promise.all([
+      api.getCoinDetail(selectedCoinId, currency),
+      api.getCoinHistory(selectedCoinId, days, currency),
+    ])
+      .then(([d, h]) => {
+        setDetail(d);
+        setHistory(h.points);
+      })
+      .catch((err) => {
+        setDetailError(
+          err instanceof Error ? err.message : 'Unable to load asset telemetry right now.'
+        );
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+  }
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setDetailError('');
     Promise.all([
       api.getCoinDetail(selectedCoinId, currency),
       api.getCoinHistory(selectedCoinId, days, currency),
@@ -201,8 +225,12 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         setDetail(d);
         setHistory(h.points);
       })
-      .catch(() => {
-        // Handled cleanly with fallback state
+      .catch((err) => {
+        if (!cancelled) {
+          setDetailError(
+            err instanceof Error ? err.message : 'Unable to load asset telemetry right now.'
+          );
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -255,10 +283,35 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     };
   }, [compareIds, days, currency]);
 
+  function loadPools(searchQuery?: string): void {
+    setPoolsLoading(true);
+    setPoolsError('');
+    api
+      .getSolanaPools(poolMode, (searchQuery ?? poolSearch) || undefined)
+      .then((res) => {
+        setPools(res.pools);
+        if (res.pools.length > 0) {
+          setSelectedPool((prev) =>
+            prev && res.pools.some((p) => p.address === prev.address) ? prev : res.pools[0]
+          );
+        } else {
+          setSelectedPool(null);
+        }
+      })
+      .catch((err) => {
+        setPools([]);
+        setPoolsError(err instanceof Error ? err.message : 'Unable to load Solana DEX pools.');
+      })
+      .finally(() => {
+        setPoolsLoading(false);
+      });
+  }
+
   // Load Solana DEX Pools (GeckoTerminal)
   useEffect(() => {
     let cancelled = false;
     setPoolsLoading(true);
+    setPoolsError('');
     const timer = setTimeout(() => {
       api
         .getSolanaPools(poolMode, poolSearch || undefined)
@@ -273,8 +326,13 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             setSelectedPool(null);
           }
         })
-        .catch(() => {
-          if (!cancelled) setPools([]);
+        .catch((err) => {
+          if (!cancelled) {
+            setPools([]);
+            setPoolsError(
+              err instanceof Error ? err.message : 'Unable to load Solana DEX pools.'
+            );
+          }
         })
         .finally(() => {
           if (!cancelled) setPoolsLoading(false);
@@ -286,6 +344,22 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       clearTimeout(timer);
     };
   }, [poolMode, poolSearch]);
+
+  // Auto-sync selected pool when inspectedTokenQuery matches a loaded DEX pool
+  useEffect(() => {
+    const q = inspectedTokenQuery.trim().toLowerCase();
+    if (!q || pools.length === 0) return;
+    const match = pools.find(
+      (p) =>
+        p.address.toLowerCase() === q ||
+        p.baseTokenMint.toLowerCase() === q ||
+        p.baseTokenSymbol.toLowerCase() === q ||
+        p.name.toLowerCase().includes(q)
+    );
+    if (match) {
+      setSelectedPool(match);
+    }
+  }, [inspectedTokenQuery, pools]);
 
   // Load selected Solana Pool OHLCV candles
   useEffect(() => {
@@ -313,11 +387,14 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
   function loadSurvival(refresh: boolean = false): void {
     setSurvivalLoading(true);
+    setSurvivalError('');
     api
       .getSolanaSurvival(refresh)
       .then((res) => setSurvival(res))
-      .catch(() => {
-        // Keep existing state if scan fails
+      .catch((err) => {
+        setSurvivalError(
+          err instanceof Error ? err.message : 'Unable to scan Solana launch cohorts right now.'
+        );
       })
       .finally(() => setSurvivalLoading(false));
   }
@@ -464,7 +541,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               <button
                 type="submit"
                 disabled={vitalityLoading}
-                className="btn-primary px-3.5 py-2 text-xs rounded-xl whitespace-nowrap"
+                className="btn-primary px-3.5 py-2 text-xs rounded-xl whitespace-nowrap shrink-0"
               >
                 <Activity className="w-3.5 h-3.5" />
                 <span>{vitalityLoading ? 'Diagnosing...' : 'Diagnose Vitality'}</span>
@@ -480,7 +557,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                   key={token.query}
                   type="button"
                   onClick={() => runVitalityDiagnostic(token.query, false)}
-                  className={`px-2.5 py-1 rounded-lg font-mono text-[11px] border transition-colors ${
+                  className={`px-2.5 py-1 rounded-lg font-mono text-[11px] border transition-colors whitespace-nowrap shrink-0 ${
                     (vitalityReport?.symbol || '').toUpperCase() === token.label
                       ? 'bg-blue-600/15 border-blue-500/50 text-blue-500 font-semibold'
                       : 'bg-slate-50 dark:bg-[#0B0E14] border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-blue-500/50'
@@ -493,13 +570,30 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           )}
 
           {vitalityLoading ? (
-            <div className="py-10 flex items-center justify-center gap-2.5 text-xs text-slate-500">
-              <span>Inspecting Solana Mainnet RPC &amp; DEX liquidity pools</span>
-              <AnimatedThreeDots variant="wave" size="sm" dotClassName="bg-emerald-500" />
+            <div className="space-y-4 pt-2 animate-pulse">
+              <div className="h-10 w-72 rounded bg-slate-200 dark:bg-slate-800" />
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} className="h-16 rounded bg-slate-100 dark:bg-slate-800/45" />
+                ))}
+              </div>
+              <div className="space-y-2.5">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} className="h-9 rounded bg-slate-100 dark:bg-slate-800/35" />
+                ))}
+              </div>
             </div>
           ) : vitalityError ? (
-            <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 p-4 text-xs text-rose-500">
-              {vitalityError}
+            <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-500">
+              <span>{vitalityError}</span>
+              <button
+                type="button"
+                onClick={() => runVitalityDiagnostic(vitalityInput || inspectedTokenQuery || 'SOL', false)}
+                className="btn-secondary px-3 py-1.5 text-xs rounded-lg whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry Diagnostic</span>
+              </button>
             </div>
           ) : vitalityReport ? (
             <div className="space-y-5">
@@ -546,7 +640,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                   type="button"
                   disabled={aiExplaining}
                   onClick={() => void handleExplainVitality()}
-                  className="btn-secondary px-3.5 py-2 text-xs rounded-xl self-start lg:self-auto whitespace-nowrap"
+                  className="btn-secondary px-3.5 py-2 text-xs rounded-xl self-start lg:self-auto whitespace-nowrap shrink-0"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-blue-500" />
                   <span>{aiExplaining ? 'Analyzing On-Chain Data...' : 'Explain Verdict with AI'}</span>
@@ -554,8 +648,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               </div>
 
               {/* 4 Quantitative Vitality Metrics */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                <div className="rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3.5">
+              <div className="grid grid-cols-2 lg:grid-cols-4 border-y border-slate-200/80 dark:border-slate-800/80 divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80 dark:divide-slate-800/80 -mx-5">
+                <div className="px-5 py-3.5">
                   <div className="text-[11px] text-slate-500">Total DEX Liquidity</div>
                   <div className="mt-1 text-lg font-mono font-bold tabular-nums text-slate-900 dark:text-white">
                     {formatCompactCurrency(vitalityReport.totalLiquidityUsd, 'usd')}
@@ -568,7 +662,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                   </div>
                 </div>
 
-                <div className="rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3.5">
+                <div className="px-5 py-3.5">
                   <div className="text-[11px] text-slate-500">24h Swap Volume</div>
                   <div className="mt-1 text-lg font-mono font-bold tabular-nums text-slate-900 dark:text-white">
                     {formatCompactCurrency(vitalityReport.totalVolume24hUsd, 'usd')}
@@ -578,7 +672,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                   </div>
                 </div>
 
-                <div className="rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3.5">
+                <div className="px-5 py-3.5">
                   <div className="text-[11px] text-slate-500">24h Order Flow</div>
                   <div className="mt-1 text-lg font-mono font-bold tabular-nums">
                     <span className="text-emerald-500">{vitalityReport.buys24h}B</span>
@@ -592,7 +686,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                   </div>
                 </div>
 
-                <div className="rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3.5">
+                <div className="px-5 py-3.5">
                   <div className="text-[11px] text-slate-500">SPL Supply &amp; Top-10</div>
                   <div className="mt-1 text-lg font-mono font-bold tabular-nums text-slate-900 dark:text-white">
                     {vitalityReport.onChain.top10ConcentrationPct !== null
@@ -608,7 +702,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               </div>
 
               {/* 5 Data-Verified Diagnostic Checks */}
-              <div className="overflow-x-auto border border-slate-200/80 dark:border-slate-800/80 rounded-xl">
+              <div className="overflow-x-auto -mx-5">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -661,14 +755,15 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               )}
 
               {aiVerdict && (
-                <div className="rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 p-4 space-y-3 text-xs">
-                  <div className="font-display font-semibold text-sm text-slate-900 dark:text-white">
-                    {aiVerdict.verdictHeadline}
+                <div className="border-t border-slate-200/80 dark:border-slate-800/80 pt-4 space-y-3 text-xs">
+                  <div className="font-display font-semibold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-blue-500 shrink-0" />
+                    <span>{aiVerdict.verdictHeadline}</span>
                   </div>
                   <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
                     {aiVerdict.explanation}
                   </p>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-200/70 dark:border-slate-800">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-slate-100 dark:border-slate-800/70">
                     <div>
                       <div className="font-mono uppercase text-[11px] text-emerald-500 font-semibold mb-1">
                         Verified Liveness Signals
@@ -928,9 +1023,21 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         {/* Chart Area */}
         <div className="h-[340px] w-full mt-2">
           {loading ? (
-            <div className="w-full h-full rounded-lg bg-slate-100/70 dark:bg-slate-800/30 flex items-center justify-center gap-2.5 text-xs text-slate-500">
-              <span>Loading chart telemetry</span>
-              <AnimatedThreeDots variant="wave" size="sm" dotClassName="bg-blue-500" />
+            <div className="w-full h-full rounded-lg bg-slate-100/70 dark:bg-slate-800/30 animate-pulse p-4 flex flex-col justify-end gap-2">
+              <div className="h-44 w-full rounded bg-slate-200/70 dark:bg-slate-800/50" />
+              <div className="h-4 w-full rounded bg-slate-200/50 dark:bg-slate-800/40" />
+            </div>
+          ) : detailError && history.length === 0 ? (
+            <div className="w-full h-full rounded-lg border border-slate-200/80 dark:border-slate-800/80 flex flex-col items-center justify-center gap-2.5 text-xs text-slate-500">
+              <span>{detailError}</span>
+              <button
+                type="button"
+                onClick={loadCoinDetailAndHistory}
+                className="btn-secondary px-3 py-1.5 text-xs rounded-lg whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry Chart</span>
+              </button>
             </div>
           ) : chartMode === 'volume' ? (
             <ResponsiveContainer width="100%" height="100%">
@@ -1203,7 +1310,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             </div>
 
             {/* 24h High / Low Range Indicator */}
-            <div className="rounded-lg bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3">
+            <div className="py-2 border-y border-slate-100 dark:border-slate-800/80">
               <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mb-1.5">
                 <span>24h Low {formatCurrency(low24, currency)}</span>
                 <span className="text-slate-700 dark:text-slate-200 font-semibold">24h Range</span>
@@ -1335,9 +1442,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
             <div className="h-[250px] w-full">
               {compareLoading ? (
-                <div className="w-full h-full rounded-lg bg-slate-100/70 dark:bg-slate-800/30 flex items-center justify-center gap-2.5 text-xs text-slate-500">
-                  <span>Computing comparison series</span>
-                  <AnimatedThreeDots variant="wave" size="sm" dotClassName="bg-blue-500" />
+                <div className="w-full h-full rounded-lg bg-slate-100/70 dark:bg-slate-800/30 animate-pulse p-4 flex flex-col justify-end gap-2">
+                  <div className="h-36 w-full rounded bg-slate-200/70 dark:bg-slate-800/50" />
+                  <div className="h-3 w-full rounded bg-slate-200/50 dark:bg-slate-800/40" />
                 </div>
               ) : (
                 <ResponsiveContainer width="100%" height="100%">
@@ -1520,9 +1627,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
             {/* Pools Table (Left 6 Cols) */}
-            <div className="xl:col-span-6 overflow-x-auto border border-slate-200/80 dark:border-slate-800/80 rounded-xl">
+            <div className="xl:col-span-6 overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -1535,11 +1642,41 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
                   {poolsLoading && pools.length === 0 ? (
+                    Array.from({ length: 6 }).map((_, idx) => (
+                      <tr key={`psk-${idx}`} className="animate-pulse">
+                        <td className="py-2.5 pl-3.5 pr-2">
+                          <div className="space-y-1.5">
+                            <div className="w-24 h-3 rounded bg-slate-200 dark:bg-slate-800" />
+                            <div className="w-16 h-2.5 rounded bg-slate-100 dark:bg-slate-800/70" />
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-2">
+                          <div className="ml-auto w-14 h-3 rounded bg-slate-200 dark:bg-slate-800" />
+                        </td>
+                        <td className="py-2.5 px-2">
+                          <div className="ml-auto w-12 h-3 rounded bg-slate-200 dark:bg-slate-800" />
+                        </td>
+                        <td className="py-2.5 px-2">
+                          <div className="ml-auto w-14 h-3 rounded bg-slate-100 dark:bg-slate-800/70" />
+                        </td>
+                        <td className="py-2.5 pl-2 pr-3.5">
+                          <div className="ml-auto w-14 h-3 rounded bg-slate-100 dark:bg-slate-800/70" />
+                        </td>
+                      </tr>
+                    ))
+                  ) : poolsError && pools.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="px-4 py-10 text-center">
-                        <div className="inline-flex items-center gap-2 text-slate-500">
-                          <span>Loading on-chain pools</span>
-                          <AnimatedThreeDots variant="wave" size="sm" dotClassName="bg-emerald-500" />
+                      <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                        <div className="flex flex-col items-center gap-2">
+                          <span>{poolsError}</span>
+                          <button
+                            type="button"
+                            onClick={() => loadPools()}
+                            className="btn-secondary px-3 py-1.5 text-xs rounded-lg whitespace-nowrap shrink-0"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            <span>Retry Pools</span>
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -1595,7 +1732,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             </div>
 
             {/* Selected Pool OHLCV Chart & Activity (Right 6 Cols) */}
-            <div className="xl:col-span-6 rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-4 space-y-4">
+            <div className="xl:col-span-6 xl:pl-5 xl:border-l border-slate-200/80 dark:border-slate-800/80 space-y-4">
               {selectedPool ? (
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1618,12 +1755,12 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                             true
                           )
                         }
-                        className="px-2.5 py-1 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#12161F] text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-500 transition-colors"
+                        className="px-2.5 py-1 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#12161F] text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-500 transition-colors whitespace-nowrap shrink-0"
                       >
                         Diagnose Mint
                       </button>
 
-                    <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800">
+                    <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800">
                       {(
                         [
                           { id: 'minute', label: '15m' },
@@ -1648,20 +1785,20 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-3 text-xs">
-                    <div className="rounded-lg bg-white dark:bg-[#12161F] border border-slate-200/80 dark:border-slate-800 p-2.5">
+                  <div className="grid grid-cols-3 border-y border-slate-200/80 dark:border-slate-800/80 divide-x divide-slate-200/80 dark:divide-slate-800/80 text-xs">
+                    <div className="pr-3 py-2.5">
                       <div className="text-[11px] text-slate-500">Liquidity</div>
                       <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
                         {formatCompactCurrency(selectedPool.liquidityUsd, 'usd')}
                       </div>
                     </div>
-                    <div className="rounded-lg bg-white dark:bg-[#12161F] border border-slate-200/80 dark:border-slate-800 p-2.5">
+                    <div className="px-3 py-2.5">
                       <div className="text-[11px] text-slate-500">24h Volume</div>
                       <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
                         {formatCompactCurrency(selectedPool.volume24hUsd, 'usd')}
                       </div>
                     </div>
-                    <div className="rounded-lg bg-white dark:bg-[#12161F] border border-slate-200/80 dark:border-slate-800 p-2.5">
+                    <div className="pl-3 py-2.5">
                       <div className="text-[11px] text-slate-500">FDV</div>
                       <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
                         {selectedPool.fdvUsd ? formatCompactCurrency(selectedPool.fdvUsd, 'usd') : '—'}
@@ -1671,9 +1808,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
                   <div className="h-[220px] w-full">
                     {ohlcvLoading ? (
-                      <div className="w-full h-full flex items-center justify-center gap-2 text-xs text-slate-500">
-                        <span>Fetching pool candles</span>
-                        <AnimatedThreeDots variant="wave" size="sm" dotClassName="bg-emerald-500" />
+                      <div className="w-full h-full rounded-lg bg-slate-100/70 dark:bg-slate-800/30 animate-pulse p-3 flex flex-col justify-end gap-2">
+                        <div className="h-32 w-full rounded bg-slate-200/70 dark:bg-slate-800/50" />
+                        <div className="h-3 w-full rounded bg-slate-200/50 dark:bg-slate-800/40" />
                       </div>
                     ) : poolOhlcv.length === 0 ? (
                       <div className="w-full h-full flex items-center justify-center text-xs text-slate-500">
@@ -1747,15 +1884,15 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               type="button"
               disabled={survivalLoading}
               onClick={() => loadSurvival(true)}
-              className="btn-secondary px-3.5 py-2 text-xs rounded-xl self-start lg:self-auto"
+              className="btn-secondary px-3.5 py-2 text-xs rounded-xl self-start lg:self-auto whitespace-nowrap shrink-0"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${survivalLoading ? 'animate-spin' : ''}`} />
               <span>{survivalLoading ? 'Scanning On-Chain...' : 'Scan New Launches'}</span>
             </button>
           </div>
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <div className="rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3.5">
+          <div className="grid grid-cols-2 lg:grid-cols-4 border-y border-slate-200/80 dark:border-slate-800/80 divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80 dark:divide-slate-800/80 -mx-5">
+            <div className="px-5 py-3.5">
               <div className="text-[11px] text-slate-500 dark:text-slate-400">Tracked Launches</div>
               <div className="mt-1.5 text-xl font-mono font-bold tabular-nums text-slate-900 dark:text-white">
                 {survival ? survival.totalTracked : '—'}
@@ -1765,7 +1902,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               </div>
             </div>
 
-            <div className="rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3.5">
+            <div className="px-5 py-3.5">
               <div className="text-[11px] text-slate-500 dark:text-slate-400">7-Day Survival Rate</div>
               <div className="mt-1.5 text-xl font-mono font-bold tabular-nums text-emerald-500">
                 {survival ? `${survival.day7SurvivalRatePct}%` : '—'}
@@ -1775,7 +1912,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               </div>
             </div>
 
-            <div className="rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3.5">
+            <div className="px-5 py-3.5">
               <div className="text-[11px] text-slate-500 dark:text-slate-400">30-Day Survival Rate</div>
               <div className="mt-1.5 text-xl font-mono font-bold tabular-nums text-emerald-500">
                 {survival ? `${survival.day30SurvivalRatePct}%` : '—'}
@@ -1785,7 +1922,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               </div>
             </div>
 
-            <div className="rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3.5">
+            <div className="px-5 py-3.5">
               <div className="text-[11px] text-slate-500 dark:text-slate-400">Real Liquidity Filter</div>
               <div className="mt-1.5 text-sm font-mono font-bold tabular-nums text-slate-900 dark:text-white">
                 {survival ? formatCompactCurrency(survival.liquidityThresholdUsd, 'usd') : '$10K'} Reserve
@@ -1811,7 +1948,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setSurvivalFilter(tab.id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                   survivalFilter === tab.id
                     ? 'bg-blue-600/15 border-blue-500/50 text-blue-500 font-semibold'
                     : 'bg-slate-50 dark:bg-[#0B0E14] border-slate-200 dark:border-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white'
@@ -1822,7 +1959,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             ))}
           </div>
 
-          <div className="overflow-x-auto border border-slate-200/80 dark:border-slate-800/80 rounded-xl">
+          <div className="overflow-x-auto -mx-5">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -1837,11 +1974,47 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
                 {survivalLoading && !survival ? (
+                  Array.from({ length: 6 }).map((_, idx) => (
+                    <tr key={`ask-${idx}`} className="animate-pulse">
+                      <td className="py-3 pl-4 pr-3">
+                        <div className="space-y-1.5">
+                          <div className="w-28 h-3 rounded bg-slate-200 dark:bg-slate-800" />
+                          <div className="w-20 h-2.5 rounded bg-slate-100 dark:bg-slate-800/70" />
+                        </div>
+                      </td>
+                      <td className="py-3 px-3">
+                        <div className="ml-auto w-8 h-3 rounded bg-slate-200 dark:bg-slate-800" />
+                      </td>
+                      <td className="py-3 px-3 hidden sm:table-cell">
+                        <div className="ml-auto w-14 h-3 rounded bg-slate-100 dark:bg-slate-800/70" />
+                      </td>
+                      <td className="py-3 px-3">
+                        <div className="ml-auto w-14 h-3 rounded bg-slate-200 dark:bg-slate-800" />
+                      </td>
+                      <td className="py-3 px-3">
+                        <div className="ml-auto w-14 h-3 rounded bg-slate-100 dark:bg-slate-800/70" />
+                      </td>
+                      <td className="py-3 px-3 hidden md:table-cell">
+                        <div className="ml-auto w-14 h-3 rounded bg-slate-100 dark:bg-slate-800/70" />
+                      </td>
+                      <td className="py-3 pl-3 pr-4">
+                        <div className="ml-auto w-20 h-3 rounded bg-slate-200 dark:bg-slate-800" />
+                      </td>
+                    </tr>
+                  ))
+                ) : survivalError && !survival ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-10 text-center">
-                      <div className="inline-flex items-center gap-2 text-slate-500">
-                        <span>Measuring Solana token liquidity cohorts</span>
-                        <AnimatedThreeDots variant="wave" size="sm" dotClassName="bg-blue-500" />
+                    <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                      <div className="flex flex-col items-center gap-2">
+                        <span>{survivalError}</span>
+                        <button
+                          type="button"
+                          onClick={() => loadSurvival(true)}
+                          className="btn-secondary px-3 py-1.5 text-xs rounded-lg whitespace-nowrap shrink-0"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>Retry Scan</span>
+                        </button>
                       </div>
                     </td>
                   </tr>

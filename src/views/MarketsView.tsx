@@ -3,7 +3,6 @@ import { motion } from 'motion/react';
 import { ArrowUpDown, BellPlus, LineChart, Search, Star } from 'lucide-react';
 import { CoinGeckoAttribution, CoinLogo, MiniSparkline } from '../components/CoinBadge';
 import {
-  AnimatedThreeDots,
   EASE_SETTLE,
   MotionSection,
   ThreeDotActionMenu,
@@ -293,18 +292,68 @@ export const MarketsView: React.FC<MarketsViewProps> = ({
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-sm">
               {loading && pagedCoins.length === 0 ? (
-                <tr>
-                  <td colSpan={11} className="px-5 py-14 text-center">
-                    <div className="inline-flex items-center gap-2.5 text-xs text-slate-500">
-                      <span>Loading live market feed</span>
-                      <AnimatedThreeDots variant="wave" size="sm" dotClassName="bg-blue-500" />
-                    </div>
-                  </td>
-                </tr>
+                Array.from({ length: 8 }).map((_, idx) => (
+                  <tr key={`sk-${idx}`} className="animate-pulse">
+                    <td className="py-3.5 pl-5 pr-2">
+                      <div className="w-4 h-4 rounded bg-slate-200 dark:bg-slate-800" />
+                    </td>
+                    <td className="py-3.5 px-2">
+                      <div className="w-5 h-3 rounded bg-slate-200 dark:bg-slate-800" />
+                    </td>
+                    <td className="py-3.5 px-3">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-7 h-7 rounded-full bg-slate-200 dark:bg-slate-800" />
+                        <div className="space-y-1.5">
+                          <div className="w-24 h-3 rounded bg-slate-200 dark:bg-slate-800" />
+                          <div className="w-12 h-2.5 rounded bg-slate-100 dark:bg-slate-800/70" />
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-3">
+                      <div className="ml-auto w-20 h-3.5 rounded bg-slate-200 dark:bg-slate-800" />
+                    </td>
+                    <td className="py-3.5 px-3 hidden md:table-cell">
+                      <div className="ml-auto w-12 h-3 rounded bg-slate-100 dark:bg-slate-800/70" />
+                    </td>
+                    <td className="py-3.5 px-3">
+                      <div className="ml-auto w-14 h-3 rounded bg-slate-200 dark:bg-slate-800" />
+                    </td>
+                    <td className="py-3.5 px-3 hidden lg:table-cell">
+                      <div className="ml-auto w-12 h-3 rounded bg-slate-100 dark:bg-slate-800/70" />
+                    </td>
+                    <td className="py-3.5 px-3 hidden xl:table-cell">
+                      <div className="ml-auto w-16 h-3 rounded bg-slate-100 dark:bg-slate-800/70" />
+                    </td>
+                    <td className="py-3.5 px-3 hidden sm:table-cell">
+                      <div className="ml-auto w-20 h-3 rounded bg-slate-100 dark:bg-slate-800/70" />
+                    </td>
+                    <td className="py-3.5 px-3 hidden lg:table-cell">
+                      <div className="ml-auto w-20 h-5 rounded bg-slate-100 dark:bg-slate-800/70" />
+                    </td>
+                    <td className="py-3.5 pl-2 pr-5">
+                      <div className="ml-auto w-12 h-6 rounded bg-slate-100 dark:bg-slate-800/70" />
+                    </td>
+                  </tr>
+                ))
               ) : pagedCoins.length === 0 ? (
                 <tr>
                   <td colSpan={11} className="px-5 py-12 text-center text-sm text-slate-500">
-                    No cryptocurrencies matched "{query}". Try clearing the search filter.
+                    <div className="flex flex-col items-center gap-2.5">
+                      <span>No cryptocurrencies matched your current filter.</span>
+                      {(query || perfFilter !== 'all') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuery('');
+                            setPerfFilter('all');
+                            setPage(1);
+                          }}
+                          className="btn-secondary px-3 py-1.5 text-xs rounded-lg whitespace-nowrap shrink-0"
+                        >
+                          Clear Filters
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ) : (
@@ -468,18 +517,18 @@ export const MarketsView: React.FC<MarketsViewProps> = ({
               type="button"
               disabled={currentPage <= 1}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
             >
               Previous
             </button>
-            <span className="font-mono tabular-nums">
+            <span className="font-mono tabular-nums whitespace-nowrap">
               {currentPage} / {totalPages}
             </span>
             <button
               type="button"
               disabled={currentPage >= totalPages}
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
             >
               Next
             </button>

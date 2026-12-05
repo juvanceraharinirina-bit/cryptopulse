@@ -1,4 +1,5 @@
 import { auth } from '../lib/firebase';
+import { signOut } from 'firebase/auth';
 import {
   AdminAuthStatus,
   AdminOverview,
@@ -61,24 +62,61 @@ async function resolveBearerToken(): Promise<string | null> {
 }
 
 async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...(options.headers as Record<string, string> | undefined),
-  };
-  const bearer = await resolveBearerToken();
-  if (bearer) {
-    headers['Authorization'] = `Bearer ${bearer}`;
-  }
-  if (inMemoryAdminToken) {
-    headers['X-Admin-Token'] = inMemoryAdminToken;
-  }
+  let bearer = await resolveBearerToken();
 
-  const res = await fetch(url, { ...options, headers });
-  const json = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) {
-    throw new Error(json.error || `Request failed (${res.status})`);
+  const makeCall = async (token: string | null) => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...(options.headers as Record<string, string> | undefined),
+    };
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    if (inMemoryAdminToken) {
+      headers['X-Admin-Token'] = inMemoryAdminToken;
+    }
+
+    const res = await fetch(url, { ...options, headers });
+    const rawText = await res.text();
+    let parsed: (T & { error?: string }) | null = null;
+    if (rawText.trim()) {
+      try {
+        parsed = JSON.parse(rawText) as T & { error?: string };
+      } catch {
+        parsed = null;
+      }
+    }
+    if (!res.ok) {
+      const err = new Error(
+        parsed?.error || `Request failed (${res.status})`
+      ) as Error & { status?: number };
+      err.status = res.status;
+      throw err;
+    }
+    if (parsed === null || typeof parsed !== 'object') {
+      throw new Error('Invalid JSON response received from server.');
+    }
+    return parsed;
+  };
+
+  try {
+    return await makeCall(bearer);
+  } catch (err: any) {
+    if (err?.status === 401 && auth.currentUser) {
+      try {
+        const forcedToken = await auth.currentUser.getIdToken(true);
+        inMemoryAuthToken = forcedToken;
+        return await makeCall(forcedToken);
+      } catch {
+        try {
+          await signOut(auth);
+          setAuthToken(null);
+        } catch {}
+        throw err;
+      }
+    }
+    throw err;
   }
-  return json;
 }
 
 export const api = {

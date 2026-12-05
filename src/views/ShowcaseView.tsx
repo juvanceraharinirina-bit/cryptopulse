@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, ArrowUpRight, Moon, Search, ShieldCheck, Sun } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Moon, Play, Search, ShieldCheck, Sun } from 'lucide-react';
 import { CoinLogo, MiniSparkline } from '../components/CoinBadge';
 import { MotionSection } from '../components/MotionPrimitives';
 import { api } from '../services/api';
@@ -28,6 +28,7 @@ interface ShowcaseViewProps {
   onEnterTerminal: (tab?: AppTab, coinId?: string) => void;
   onInspectSolanaToken?: (queryOrMint: string) => void;
   onSectionChange?: (section: 'home' | 'admin') => void;
+  onOpenPresentation?: () => void;
 }
 
 export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
@@ -42,6 +43,7 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
   onEnterTerminal,
   onInspectSolanaToken,
   onSectionChange,
+  onOpenPresentation,
 }) => {
   const [section, setSection] = useState<'home' | 'admin'>(initialSection);
   const [heroImageError, setHeroImageError] = useState(false);
@@ -155,7 +157,7 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
           }}
           className="text-lg font-display font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
         >
-          Solana Pulse
+          CryptoPulse
         </a>
 
         <nav
@@ -194,6 +196,15 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
           >
             Architecture
           </a>
+          {onOpenPresentation && (
+            <button
+              type="button"
+              onClick={onOpenPresentation}
+              className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              3-Min Video
+            </button>
+          )}
           <a
             href="#admin"
             onClick={(e) => {
@@ -210,7 +221,16 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
           </a>
         </nav>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label="Toggle color theme"
+            title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/70 transition-colors"
+          >
+            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
           <button
             type="button"
             onClick={() => onEnterTerminal('dashboard')}
@@ -270,7 +290,7 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                       Institutional market telemetry and Solana on-chain intelligence.
                     </h1>
                     <p className="text-[15px] leading-relaxed text-slate-600 dark:text-slate-300 max-w-xl">
-                      Solana Pulse streams live CoinGecko asset pricing, Raydium and Orca DEX
+                      CryptoPulse streams live CoinGecko asset pricing, Raydium and Orca DEX
                       liquidity pools, 7-day and 30-day token survival cohorts, read-only Phantom
                       wallet balances, and daily Gemini research briefings in one workspace.
                     </p>
@@ -280,7 +300,7 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onEnterTerminal('dashboard')}
-                      className="btn-primary h-11 px-6 text-sm rounded-xl"
+                      className="btn-primary h-11 px-6 text-sm rounded-xl whitespace-nowrap shrink-0"
                     >
                       <span>Open Analytics Terminal</span>
                       <ArrowRight className="w-4 h-4" />
@@ -293,6 +313,16 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                       <span>Inspect Solana Token Vitality</span>
                       <ArrowUpRight className="w-4 h-4" />
                     </button>
+                    {onOpenPresentation && (
+                      <button
+                        type="button"
+                        onClick={onOpenPresentation}
+                        className="btn-secondary h-11 px-4 text-xs rounded-xl whitespace-nowrap shrink-0"
+                      >
+                        <Play className="w-3.5 h-3.5 text-blue-500" />
+                        <span>Watch 3-Min Guide</span>
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -301,7 +331,7 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                     {!heroImageError ? (
                       <img
                         src="/src/assets/images/hero_crypto_showcase_1796159079939.jpg"
-                        alt="Solana Pulse institutional crypto and on-chain telemetry geometry"
+                        alt="CryptoPulse institutional crypto and Solana telemetry geometry"
                         referrerPolicy="no-referrer"
                         onError={() => setHeroImageError(true)}
                         className="w-full h-full object-cover"
@@ -310,7 +340,7 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                       <div className="w-full h-full bg-gradient-to-br from-slate-900 via-[#111827] to-blue-950 flex items-center justify-center p-8 text-center">
                         <div className="space-y-2">
                           <div className="text-lg font-display font-bold text-white">
-                            Solana Pulse Telemetry
+                            CryptoPulse Telemetry
                           </div>
                           <p className="text-xs text-slate-400">
                             Live CoinGecko &amp; Solana Mainnet-Beta Analytics
@@ -595,7 +625,7 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                   </div>
                   <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-4">
                     <div className="text-xs text-slate-500 dark:text-slate-400">
-                      Automated daily synthesis · English &amp; French briefings
+                      Automated daily synthesis · English, French &amp; Malagasy briefings
                     </div>
                     <button
                       type="button"
@@ -696,11 +726,23 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
                         {featuredCoins.length === 0 ? (
-                          <tr>
-                            <td colSpan={8} className="py-10 text-center text-xs text-slate-500">
-                              Loading live market prices...
-                            </td>
-                          </tr>
+                          [0, 1, 2, 3, 4, 5].map((idx) => (
+                            <tr key={idx} className="animate-pulse">
+                              <td className="py-3.5 pl-6 pr-3"><div className="h-3 w-4 rounded bg-slate-200 dark:bg-slate-800" /></td>
+                              <td className="py-3.5 px-3">
+                                <div className="flex items-center gap-3">
+                                  <div className="w-7 h-7 rounded-full bg-slate-200 dark:bg-slate-800" />
+                                  <div className="h-3.5 w-24 rounded bg-slate-200 dark:bg-slate-800" />
+                                </div>
+                              </td>
+                              <td className="py-3.5 px-4"><div className="h-3.5 w-16 rounded bg-slate-200 dark:bg-slate-800 ml-auto" /></td>
+                              <td className="py-3.5 px-4"><div className="h-3.5 w-12 rounded bg-slate-200 dark:bg-slate-800 ml-auto" /></td>
+                              <td className="py-3.5 px-4"><div className="h-3.5 w-12 rounded bg-slate-200 dark:bg-slate-800 ml-auto" /></td>
+                              <td className="py-3.5 px-4"><div className="h-3.5 w-16 rounded bg-slate-200 dark:bg-slate-800 ml-auto" /></td>
+                              <td className="py-3.5 px-4"><div className="h-3.5 w-16 rounded bg-slate-200 dark:bg-slate-800 ml-auto" /></td>
+                              <td className="py-3.5 pl-4 pr-6 hidden sm:table-cell"><div className="h-6 w-20 rounded bg-slate-200 dark:bg-slate-800 ml-auto" /></td>
+                            </tr>
+                          ))
                         ) : (
                           featuredCoins.map((coin) => {
                             const pct1h = coin.price_change_percentage_1h_in_currency ?? 0;
@@ -808,11 +850,20 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
                         {poolsLoading ? (
-                          <tr>
-                            <td colSpan={7} className="py-10 text-center text-xs text-slate-500">
-                              Loading live Solana DEX pools...
-                            </td>
-                          </tr>
+                          [0, 1, 2, 3, 4, 5].map((idx) => (
+                            <tr key={idx} className="animate-pulse">
+                              <td className="py-3.5 pl-6 pr-3">
+                                <div className="h-3.5 w-28 rounded bg-slate-200 dark:bg-slate-800" />
+                                <div className="h-2.5 w-16 rounded bg-slate-100 dark:bg-slate-800/60 mt-1.5" />
+                              </td>
+                              <td className="py-3.5 px-4"><div className="h-3.5 w-16 rounded bg-slate-200 dark:bg-slate-800" /></td>
+                              <td className="py-3.5 px-4"><div className="h-3.5 w-16 rounded bg-slate-200 dark:bg-slate-800 ml-auto" /></td>
+                              <td className="py-3.5 px-4"><div className="h-3.5 w-12 rounded bg-slate-200 dark:bg-slate-800 ml-auto" /></td>
+                              <td className="py-3.5 px-4"><div className="h-3.5 w-16 rounded bg-slate-200 dark:bg-slate-800 ml-auto" /></td>
+                              <td className="py-3.5 px-4"><div className="h-3.5 w-16 rounded bg-slate-200 dark:bg-slate-800 ml-auto" /></td>
+                              <td className="py-3.5 pl-4 pr-6"><div className="h-3.5 w-20 rounded bg-slate-200 dark:bg-slate-800 ml-auto" /></td>
+                            </tr>
+                          ))
                         ) : featuredPools.length === 0 ? (
                           <tr>
                             <td colSpan={7} className="py-10 text-center text-xs text-slate-500">
@@ -960,7 +1011,7 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-10 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
           <div className="flex flex-wrap items-center gap-4">
             <span className="font-display font-semibold text-slate-900 dark:text-white">
-              Solana Pulse
+              CryptoPulse
             </span>
             <span aria-hidden="true">·</span>
             <button
@@ -978,6 +1029,18 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
             >
               Solana Vitality
             </button>
+            {onOpenPresentation && (
+              <>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={onOpenPresentation}
+                  className="hover:text-slate-900 dark:hover:text-white transition-colors"
+                >
+                  3-Min Video Guide
+                </button>
+              </>
+            )}
             <span aria-hidden="true">·</span>
             <button
               type="button"

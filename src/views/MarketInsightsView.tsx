@@ -16,11 +16,12 @@ import {
   Compass,
   FileText,
   Layers,
+  RefreshCw,
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
 import { CoinGeckoAttribution, CoinLogo } from '../components/CoinBadge';
-import { AnimatedThreeDots, MotionSection } from '../components/MotionPrimitives';
+import { MotionSection } from '../components/MotionPrimitives';
 import { api } from '../services/api';
 import {
   CurrencyCode,
@@ -75,41 +76,43 @@ export const MarketInsightsView: React.FC<MarketInsightsViewProps> = ({
 }) => {
   const [categories, setCategories] = useState<MarketCategory[]>([]);
   const [catLoading, setCatLoading] = useState(true);
+  const [catError, setCatError] = useState('');
   const [narrativesData, setNarrativesData] = useState<SolanaNarrativesResponse | null>(null);
   const [narrativesLoading, setNarrativesLoading] = useState(true);
+  const [narrativesError, setNarrativesError] = useState('');
   const [horizon, setHorizon] = useState<'24h' | '7d'>('24h');
 
-  useEffect(() => {
-    let cancelled = false;
+  function loadCategories(): void {
     setCatLoading(true);
-    setNarrativesLoading(true);
+    setCatError('');
     api
       .getMarketCategories()
-      .then((res) => {
-        if (!cancelled) setCategories(res.categories);
+      .then((res) => setCategories(res.categories))
+      .catch((err) => {
+        setCategories([]);
+        setCatError(err instanceof Error ? err.message : 'Unable to load sector categories.');
       })
-      .catch(() => {
-        if (!cancelled) setCategories([]);
-      })
-      .finally(() => {
-        if (!cancelled) setCatLoading(false);
-      });
+      .finally(() => setCatLoading(false));
+  }
 
+  function loadNarratives(): void {
+    setNarrativesLoading(true);
+    setNarrativesError('');
     api
       .getSolanaNarratives()
-      .then((res) => {
-        if (!cancelled) setNarrativesData(res);
+      .then((res) => setNarrativesData(res))
+      .catch((err) => {
+        setNarrativesData(null);
+        setNarrativesError(
+          err instanceof Error ? err.message : 'Unable to load Solana narrative rotation.'
+        );
       })
-      .catch(() => {
-        if (!cancelled) setNarrativesData(null);
-      })
-      .finally(() => {
-        if (!cancelled) setNarrativesLoading(false);
-      });
+      .finally(() => setNarrativesLoading(false));
+  }
 
-    return () => {
-      cancelled = true;
-    };
+  useEffect(() => {
+    loadCategories();
+    loadNarratives();
   }, []);
 
   // Market breadth & Gainers/Losers
@@ -194,7 +197,7 @@ export const MarketInsightsView: React.FC<MarketInsightsViewProps> = ({
             <button
               type="button"
               onClick={onOpenReports}
-              className="btn-primary px-3.5 py-2 text-xs rounded-xl whitespace-nowrap"
+              className="btn-primary px-3.5 py-2 text-xs rounded-xl whitespace-nowrap shrink-0"
             >
               <FileText className="w-3.5 h-3.5" />
               <span>Generate AI Report</span>
@@ -283,15 +286,17 @@ export const MarketInsightsView: React.FC<MarketInsightsViewProps> = ({
             </div>
 
             {narrativesData && (
-              <div className="flex flex-wrap items-center gap-3 text-xs">
-                <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-3 py-1.5">
-                  <span className="text-slate-500 dark:text-slate-400">Weekly Leader: </span>
+              <div className="flex flex-wrap items-center gap-4 text-xs">
+                <div className="inline-flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                  <span className="text-slate-500 dark:text-slate-400">Weekly Leader:</span>
                   <strong className="font-semibold text-emerald-500">
                     {narrativesData.leaderNarrative}
                   </strong>
                 </div>
-                <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-1.5">
-                  <span className="text-slate-500 dark:text-slate-400">Weekly Laggard: </span>
+                <div className="inline-flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
+                  <span className="text-slate-500 dark:text-slate-400">Weekly Laggard:</span>
                   <strong className="font-semibold text-rose-500">
                     {narrativesData.laggardNarrative}
                   </strong>
@@ -301,18 +306,30 @@ export const MarketInsightsView: React.FC<MarketInsightsViewProps> = ({
           </div>
 
           {narrativesLoading ? (
-            <div className="h-56 flex items-center justify-center gap-2 text-xs text-slate-500">
-              <span>Computing weekly Solana narrative shares</span>
-              <AnimatedThreeDots variant="wave" size="sm" dotClassName="bg-emerald-500" />
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 pt-2">
+              <div className="xl:col-span-5 h-60 rounded-lg bg-slate-100/70 dark:bg-slate-800/35 animate-pulse" />
+              <div className="xl:col-span-7 space-y-3 py-2">
+                {Array.from({ length: 5 }).map((_, i) => (
+                  <div key={i} className="h-9 rounded bg-slate-100/70 dark:bg-slate-800/35 animate-pulse" />
+                ))}
+              </div>
             </div>
-          ) : !narrativesData || narrativesData.narratives.length === 0 ? (
-            <div className="py-10 text-center text-xs text-slate-500">
-              Solana narrative rotation metrics temporarily unavailable.
+          ) : narrativesError || !narrativesData || narrativesData.narratives.length === 0 ? (
+            <div className="py-10 flex flex-col items-center justify-center gap-2.5 text-center text-xs text-slate-500">
+              <span>{narrativesError || 'Solana narrative rotation metrics temporarily unavailable.'}</span>
+              <button
+                type="button"
+                onClick={loadNarratives}
+                className="btn-secondary px-3 py-1.5 text-xs rounded-lg whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry Narratives</span>
+              </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
               {/* Weekly Share Delta Bar Chart (5 cols) */}
-              <div className="xl:col-span-5 rounded-xl bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-4">
+              <div className="xl:col-span-5 pt-1 xl:pr-5 xl:border-r border-slate-200/80 dark:border-slate-800/80">
                 <div className="text-xs font-semibold text-slate-900 dark:text-white mb-1">
                   7-Day Ecosystem Share Delta (bps)
                 </div>
@@ -368,8 +385,8 @@ export const MarketInsightsView: React.FC<MarketInsightsViewProps> = ({
                 </div>
               </div>
 
-              {/* Narrative Cards / Table (7 cols) */}
-              <div className="xl:col-span-7 overflow-x-auto border border-slate-200/80 dark:border-slate-800/80 rounded-xl">
+              {/* Narrative Table (7 cols) */}
+              <div className="xl:col-span-7 overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -436,15 +453,24 @@ export const MarketInsightsView: React.FC<MarketInsightsViewProps> = ({
                         </td>
                         <td className="py-3 pl-2.5 pr-4 text-right">
                           <span
-                            className={`inline-block px-2 py-0.5 text-[10px] font-mono font-semibold rounded border ${
+                            className={`inline-flex items-center justify-end gap-1.5 text-[11px] font-mono font-semibold whitespace-nowrap ${
                               nar.rotationSignal === 'Gaining Share'
-                                ? 'text-emerald-500 bg-emerald-500/10 border-emerald-500/30'
+                                ? 'text-emerald-500'
                                 : nar.rotationSignal === 'Losing Share'
-                                  ? 'text-rose-500 bg-rose-500/10 border-rose-500/30'
-                                  : 'text-slate-500 bg-slate-500/10 border-slate-500/30'
+                                  ? 'text-rose-500'
+                                  : 'text-slate-500'
                             }`}
                           >
-                            {nar.rotationSignal}
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                nar.rotationSignal === 'Gaining Share'
+                                  ? 'bg-emerald-500'
+                                  : nar.rotationSignal === 'Losing Share'
+                                    ? 'bg-rose-500'
+                                    : 'bg-slate-400'
+                              }`}
+                            />
+                            <span>{nar.rotationSignal}</span>
                           </span>
                         </td>
                       </tr>
@@ -475,13 +501,25 @@ export const MarketInsightsView: React.FC<MarketInsightsViewProps> = ({
           </div>
 
           {catLoading ? (
-            <div className="h-64 flex items-center justify-center gap-2 text-xs text-slate-500">
-              <span>Loading sector benchmarks</span>
-              <AnimatedThreeDots variant="wave" size="sm" dotClassName="bg-blue-500" />
+            <div className="space-y-4">
+              <div className="h-56 w-full rounded-lg bg-slate-100/70 dark:bg-slate-800/35 animate-pulse" />
+              <div className="space-y-2.5 pt-2">
+                {Array.from({ length: 5 }).map((_, i) => (
+                  <div key={i} className="h-8 rounded bg-slate-100/70 dark:bg-slate-800/35 animate-pulse" />
+                ))}
+              </div>
             </div>
-          ) : sectorChartData.length === 0 ? (
-            <div className="py-10 text-center text-xs text-slate-500">
-              Sector metrics temporarily unavailable from CoinGecko.
+          ) : catError || sectorChartData.length === 0 ? (
+            <div className="py-10 flex flex-col items-center justify-center gap-2.5 text-center text-xs text-slate-500">
+              <span>{catError || 'Sector metrics temporarily unavailable from CoinGecko.'}</span>
+              <button
+                type="button"
+                onClick={loadCategories}
+                className="btn-secondary px-3 py-1.5 text-xs rounded-lg whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry Sectors</span>
+              </button>
             </div>
           ) : (
             <>
@@ -675,11 +713,11 @@ export const MarketInsightsView: React.FC<MarketInsightsViewProps> = ({
               Indicator Reference Guide
             </h2>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {INDICATOR_GUIDE.map((ind) => (
+          <div className="grid grid-cols-1 md:grid-cols-2 border-t border-slate-200/80 dark:border-slate-800/80 divide-y md:divide-y-0 md:divide-x divide-slate-200/80 dark:divide-slate-800/80 -mx-5 -mb-5">
+            {INDICATOR_GUIDE.map((ind, idx) => (
               <div
                 key={ind.name}
-                className="rounded-lg bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-4"
+                className={`p-5 ${idx >= 2 ? 'md:border-t md:border-slate-200/80 dark:md:border-slate-800/80' : ''}`}
               >
                 <div className="text-xs font-semibold text-slate-900 dark:text-white">
                   {ind.name}

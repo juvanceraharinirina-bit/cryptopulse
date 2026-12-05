@@ -25,7 +25,7 @@ interface TrendingTokensViewProps {
   priceFlashes: Record<string, 'up' | 'down'>;
   onSelectCoin: (coinId: string) => void;
   onToggleWatchlist: (coinId: string) => void;
-  onOpenSolanaAnalytics: () => void;
+  onOpenSolanaAnalytics: (queryOrMint?: string) => void;
 }
 
 export const TrendingTokensView: React.FC<TrendingTokensViewProps> = ({
@@ -40,18 +40,23 @@ export const TrendingTokensView: React.FC<TrendingTokensViewProps> = ({
 }) => {
   const [pools, setPools] = useState<SolanaPool[]>([]);
   const [poolsLoading, setPoolsLoading] = useState(true);
+  const [poolsError, setPoolsError] = useState('');
   const [rankMode, setRankMode] = useState<'volume' | 'momentum' | 'reversal'>('volume');
 
   useEffect(() => {
     let cancelled = false;
     setPoolsLoading(true);
+    setPoolsError('');
     api
       .getSolanaPools('trending')
       .then((res) => {
         if (!cancelled) setPools(res.pools);
       })
-      .catch(() => {
-        if (!cancelled) setPools([]);
+      .catch((err) => {
+        if (!cancelled) {
+          setPools([]);
+          setPoolsError(err instanceof Error ? err.message : 'Unable to load Solana DEX pools.');
+        }
       })
       .finally(() => {
         if (!cancelled) setPoolsLoading(false);
@@ -111,10 +116,14 @@ export const TrendingTokensView: React.FC<TrendingTokensViewProps> = ({
 
   function refreshPools(): void {
     setPoolsLoading(true);
+    setPoolsError('');
     api
       .getSolanaPools('trending')
       .then((res) => setPools(res.pools))
-      .catch(() => setPools([]))
+      .catch((err) => {
+        setPools([]);
+        setPoolsError(err instanceof Error ? err.message : 'Unable to load Solana DEX pools.');
+      })
       .finally(() => setPoolsLoading(false));
   }
 
@@ -134,8 +143,8 @@ export const TrendingTokensView: React.FC<TrendingTokensViewProps> = ({
           </div>
           <button
             type="button"
-            onClick={onOpenSolanaAnalytics}
-            className="btn-secondary px-3.5 py-2 text-xs rounded-xl self-start sm:self-auto"
+            onClick={() => onOpenSolanaAnalytics()}
+            className="btn-secondary px-3.5 py-2 text-xs rounded-xl self-start sm:self-auto whitespace-nowrap shrink-0"
           >
             <Layers className="w-3.5 h-3.5 text-emerald-500" />
             <span>Deep Solana Pool Charts</span>
@@ -397,20 +406,20 @@ export const TrendingTokensView: React.FC<TrendingTokensViewProps> = ({
                 Live Raydium, Orca, Meteora &amp; PumpSwap pool volume and buy/sell activity
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={refreshPools}
                 disabled={poolsLoading}
-                className="btn-secondary px-3 py-1.5 text-xs rounded-xl"
+                className="btn-secondary px-3 py-1.5 text-xs rounded-xl whitespace-nowrap shrink-0"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${poolsLoading ? 'animate-spin' : ''}`} />
                 <span>Refresh</span>
               </button>
               <button
                 type="button"
-                onClick={onOpenSolanaAnalytics}
-                className="btn-primary px-3 py-1.5 text-xs rounded-xl"
+                onClick={() => onOpenSolanaAnalytics()}
+                className="btn-primary px-3 py-1.5 text-xs rounded-xl whitespace-nowrap shrink-0"
               >
                 <BarChart3 className="w-3.5 h-3.5" />
                 <span>Inspect OHLCV</span>
@@ -433,25 +442,40 @@ export const TrendingTokensView: React.FC<TrendingTokensViewProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-xs">
                 {poolsLoading && pools.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="px-5 py-10 text-center">
-                      <div className="inline-flex items-center gap-2 text-slate-500">
-                        <span>Loading Solana DEX pools</span>
-                        <AnimatedThreeDots variant="wave" size="sm" dotClassName="bg-emerald-500" />
-                      </div>
-                    </td>
-                  </tr>
+                  [0, 1, 2, 3, 4].map((rowIdx) => (
+                    <tr key={rowIdx} className="animate-pulse">
+                      <td className="py-3.5 pl-5 pr-3">
+                        <div className="h-3.5 w-28 rounded bg-slate-200 dark:bg-slate-800" />
+                        <div className="h-2.5 w-20 rounded bg-slate-100 dark:bg-slate-800/60 mt-1.5" />
+                      </td>
+                      <td className="py-3.5 px-3"><div className="h-3.5 w-16 rounded bg-slate-200 dark:bg-slate-800 ml-auto" /></td>
+                      <td className="py-3.5 px-3"><div className="h-3.5 w-12 rounded bg-slate-200 dark:bg-slate-800 ml-auto" /></td>
+                      <td className="py-3.5 px-3"><div className="h-3.5 w-12 rounded bg-slate-200 dark:bg-slate-800 ml-auto" /></td>
+                      <td className="py-3.5 px-3"><div className="h-3.5 w-16 rounded bg-slate-200 dark:bg-slate-800 ml-auto" /></td>
+                      <td className="py-3.5 px-3 hidden sm:table-cell"><div className="h-3.5 w-16 rounded bg-slate-200 dark:bg-slate-800 ml-auto" /></td>
+                      <td className="py-3.5 pl-3 pr-5 hidden md:table-cell"><div className="h-3.5 w-20 rounded bg-slate-200 dark:bg-slate-800 ml-auto" /></td>
+                    </tr>
+                  ))
                 ) : pools.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-5 py-10 text-center text-slate-500">
-                      Unable to load live Solana pools right now. Try refreshing in a few seconds.
+                    <td colSpan={7} className="px-5 py-10 text-center space-y-2">
+                      <div className="text-slate-500">
+                        {poolsError || 'Unable to load live Solana pools right now.'}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={refreshPools}
+                        className="btn-secondary px-3 py-1.5 text-xs rounded-lg"
+                      >
+                        Retry DEX Pools
+                      </button>
                     </td>
                   </tr>
                 ) : (
                   pools.slice(0, 10).map((pool) => (
                     <tr
                       key={pool.address}
-                      onClick={onOpenSolanaAnalytics}
+                      onClick={() => onOpenSolanaAnalytics(pool.baseTokenMint || pool.address)}
                       className="cursor-pointer hover:bg-slate-50 dark:hover:bg-[#151B27] transition-colors"
                     >
                       <td className="py-3 pl-5 pr-3">

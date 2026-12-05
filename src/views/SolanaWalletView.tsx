@@ -16,7 +16,6 @@ import {
 } from 'lucide-react';
 import { CoinGeckoAttribution, CoinLogo } from '../components/CoinBadge';
 import {
-  AnimatedThreeDots,
   EASE_SETTLE,
   MotionSection,
 } from '../components/MotionPrimitives';
@@ -58,7 +57,14 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
   onRemoveWallet,
   onSelectCoin,
 }) => {
-  const [activeWalletId, setActiveWalletId] = useState<string | null>(wallets[0]?.id || null);
+  const safeWallets = useMemo(
+    () => (Array.isArray(wallets) ? wallets : []),
+    [wallets]
+  );
+
+  const [activeWalletId, setActiveWalletId] = useState<string | null>(
+    () => (Array.isArray(wallets) ? wallets[0]?.id || null : null)
+  );
   const [portfolio, setPortfolio] = useState<SolanaWalletPortfolio | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -67,22 +73,23 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
   const [copied, setCopied] = useState(false);
   const [editingLabel, setEditingLabel] = useState(false);
   const [labelDraft, setLabelDraft] = useState('');
+  const [renameError, setRenameError] = useState('');
   const [quickAddress, setQuickAddress] = useState('');
   const [quickInspectAddress, setQuickInspectAddress] = useState<string | null>(null);
 
   useEffect(() => {
-    if (wallets.length === 0) {
+    if (safeWallets.length === 0) {
       setActiveWalletId(null);
       setPortfolio(null);
       return;
     }
-    if (!activeWalletId || !wallets.some((w) => w.id === activeWalletId)) {
-      setActiveWalletId(wallets[0].id);
+    if (!activeWalletId || !safeWallets.some((w) => w.id === activeWalletId)) {
+      setActiveWalletId(safeWallets[0].id);
     }
-  }, [wallets, activeWalletId]);
+  }, [safeWallets, activeWalletId]);
 
   const activeWallet = useMemo(() => {
-    const saved = wallets.find((w) => w.id === activeWalletId) || null;
+    const saved = safeWallets.find((w) => w.id === activeWalletId) || null;
     if (saved) return saved;
     if (quickInspectAddress) {
       return {
@@ -95,7 +102,7 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
       };
     }
     return null;
-  }, [wallets, activeWalletId, quickInspectAddress]);
+  }, [safeWallets, activeWalletId, quickInspectAddress]);
 
   async function loadOnChainPortfolio(address: string, silent: boolean = false): Promise<void> {
     if (!silent) {
@@ -104,6 +111,9 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
     }
     try {
       const data = await api.getSolanaWalletPortfolio(address);
+      if (!data || !Array.isArray(data.holdings)) {
+        throw new Error('Incomplete Solana RPC wallet payload received.');
+      }
       setPortfolio(data);
     } catch (err) {
       if (!silent) {
@@ -127,11 +137,14 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
     return () => clearInterval(timer);
   }, [activeWallet?.address]);
 
-  const coinById = useMemo(() => new Map(coins.map((c) => [c.id, c])), [coins]);
+  const coinById = useMemo(
+    () => new Map((Array.isArray(coins) ? coins : []).map((c) => [c.id, c])),
+    [coins]
+  );
 
   // Overlay live WebSocket CoinGecko prices onto cached on-chain token balances
   const liveHoldings = useMemo(() => {
-    if (!portfolio) return [];
+    if (!portfolio || !Array.isArray(portfolio.holdings)) return [];
     return portfolio.holdings.map((h) => {
       const liveCoin = h.coinId ? coinById.get(h.coinId) : undefined;
       if (!liveCoin || liveCoin.current_price <= 0) return h;
@@ -223,9 +236,17 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
 
   async function handleSaveRename(e: React.FormEvent): Promise<void> {
     e.preventDefault();
-    if (!activeWallet || !labelDraft.trim()) return;
-    await onRenameWallet(activeWallet.id, labelDraft.trim());
-    setEditingLabel(false);
+    setRenameError('');
+    if (!activeWallet || !labelDraft.trim()) {
+      setRenameError('Enter a wallet label.');
+      return;
+    }
+    try {
+      await onRenameWallet(activeWallet.id, labelDraft.trim());
+      setEditingLabel(false);
+    } catch (err) {
+      setRenameError(err instanceof Error ? err.message : 'Unable to rename wallet.');
+    }
   }
 
   return (
@@ -233,7 +254,7 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
       {/* Wallet Switcher Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
         <div className="flex flex-wrap items-center gap-2">
-          {wallets.map((w) => {
+          {safeWallets.map((w) => {
             const active = w.id === activeWalletId;
             return (
               <button
@@ -253,7 +274,7 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
           <button
             type="button"
             onClick={onOpenConnectModal}
-            className="btn-primary px-3.5 py-2 text-xs rounded-xl"
+            className="btn-primary px-3.5 py-2 text-xs rounded-xl whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add / Connect Wallet</span>
@@ -320,7 +341,7 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
             />
             <button
               type="submit"
-              className="btn-secondary px-3.5 py-2 text-xs rounded-xl whitespace-nowrap"
+              className="btn-secondary px-3.5 py-2 text-xs rounded-xl whitespace-nowrap shrink-0"
             >
               Inspect Live
             </button>
@@ -366,8 +387,8 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
 
                 {portfolio && (
                   <p className="text-xs font-mono tabular-nums text-slate-500 mt-1.5">
-                    Native Balance: {portfolio.solBalance.toFixed(4)} SOL ·{' '}
-                    {portfolio.holdings.length} Token Accounts
+                    Native Balance: {Number(portfolio.solBalance ?? 0).toFixed(4)} SOL ·{' '}
+                    {Array.isArray(portfolio.holdings) ? portfolio.holdings.length : 0} Token Accounts
                   </p>
                 )}
               </div>
@@ -377,7 +398,7 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
                   type="button"
                   onClick={() => loadOnChainPortfolio(activeWallet.address)}
                   disabled={loading}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
                   Refresh On-Chain
@@ -389,9 +410,10 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
                       type="button"
                       onClick={() => {
                         setLabelDraft(activeWallet.label);
+                        setRenameError('');
                         setEditingLabel((v) => !v);
                       }}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                       Rename
@@ -400,7 +422,7 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onRemoveWallet(activeWallet.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-rose-500/30 text-rose-500 hover:bg-rose-500/10"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-rose-500/30 text-rose-500 hover:bg-rose-500/10 whitespace-nowrap shrink-0"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       Remove
@@ -411,7 +433,7 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowSmallValues((v) => !v)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
                 >
                   {showSmallValues ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
                   {showSmallValues ? 'Hide Dust (<$1)' : 'Show Small Values'}
@@ -424,7 +446,7 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
                       setQuickInspectAddress(null);
                       setPortfolio(null);
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-rose-500/30 text-rose-500 hover:bg-rose-500/10"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-rose-500/30 text-rose-500 hover:bg-rose-500/10 whitespace-nowrap shrink-0"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     Clear
@@ -434,27 +456,39 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
             </div>
 
             {editingLabel && (
-              <form onSubmit={handleSaveRename} className="mt-4 pt-4 border-t border-slate-800 flex items-center gap-2 max-w-sm">
-                <input
-                  type="text"
-                  value={labelDraft}
-                  onChange={(e) => setLabelDraft(e.target.value)}
-                  className="flex-1 px-3 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
-                />
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-600 text-white"
-                >
-                  Save
-                </button>
-              </form>
+              <div className="mt-4 pt-4 border-t border-slate-200/80 dark:border-slate-800 space-y-2 max-w-sm">
+                <form onSubmit={handleSaveRename} className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={labelDraft}
+                    onChange={(e) => setLabelDraft(e.target.value)}
+                    className="flex-1 px-3 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-600 text-white whitespace-nowrap shrink-0"
+                  >
+                    Save
+                  </button>
+                </form>
+                {renameError && (
+                  <div className="text-[11px] text-rose-500">{renameError}</div>
+                )}
+              </div>
             )}
           </section>
           </MotionSection>
 
           {error && (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-400">
-              {error}
+            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 flex items-center justify-between gap-3 text-xs text-rose-500 dark:text-rose-400">
+              <span>{error}</span>
+              <button
+                type="button"
+                onClick={() => activeWallet && loadOnChainPortfolio(activeWallet.address)}
+                className="btn-secondary px-2.5 py-1 text-[11px] rounded-lg whitespace-nowrap shrink-0"
+              >
+                Retry RPC
+              </button>
             </div>
           )}
 
@@ -490,14 +524,35 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-sm">
                   {loading && !portfolio ? (
-                    <tr>
-                      <td colSpan={6} className="px-5 py-12 text-center">
-                        <div className="inline-flex items-center gap-2.5 text-xs text-slate-500">
-                          <span>Querying Solana Mainnet-Beta</span>
-                          <AnimatedThreeDots variant="wave" size="sm" dotClassName="bg-emerald-500" />
-                        </div>
-                      </td>
-                    </tr>
+                    Array.from({ length: 5 }).map((_, idx) => (
+                      <tr key={`wsk-${idx}`} className="animate-pulse">
+                        <td className="py-3.5 pl-5 pr-3">
+                          <div className="flex items-center gap-3">
+                            <div className="w-16 h-4 rounded bg-slate-200 dark:bg-slate-800" />
+                            <div className="w-7 h-7 rounded-full bg-slate-200 dark:bg-slate-800" />
+                            <div className="space-y-1.5">
+                              <div className="w-20 h-3 rounded bg-slate-200 dark:bg-slate-800" />
+                              <div className="w-10 h-2.5 rounded bg-slate-100 dark:bg-slate-800/70" />
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-3">
+                          <div className="ml-auto w-14 h-3.5 rounded bg-slate-200 dark:bg-slate-800" />
+                        </td>
+                        <td className="py-3.5 px-3">
+                          <div className="ml-auto w-16 h-3.5 rounded bg-slate-100 dark:bg-slate-800/70" />
+                        </td>
+                        <td className="py-3.5 px-3 hidden sm:table-cell">
+                          <div className="ml-auto w-12 h-3 rounded bg-slate-100 dark:bg-slate-800/70" />
+                        </td>
+                        <td className="py-3.5 px-3">
+                          <div className="ml-auto w-12 h-3 rounded bg-slate-200 dark:bg-slate-800" />
+                        </td>
+                        <td className="py-3.5 pl-2 pr-5">
+                          <div className="ml-auto w-12 h-6 rounded bg-slate-100 dark:bg-slate-800/70" />
+                        </td>
+                      </tr>
+                    ))
                   ) : visibleHoldings.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-5 py-10 text-center text-xs text-slate-500">
@@ -526,9 +581,9 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
                         }`}
                       >
                         <td className="py-3.5 pl-5 pr-3">
-                          <div className="flex items-center gap-3">
+                          <div className="flex items-center gap-3.5">
                             <span
-                              className={`font-mono font-semibold tabular-nums px-2 py-1 rounded bg-slate-100 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white min-w-[76px] text-center ${
+                              className={`font-mono font-semibold tabular-nums text-xs text-slate-900 dark:text-white min-w-[72px] ${
                                 flash === 'up'
                                   ? 'price-text-up'
                                   : flash === 'down'
@@ -594,7 +649,7 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
                           <button
                             type="button"
                             onClick={() => setHiddenMints((prev) => [...prev, token.mint])}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white whitespace-nowrap shrink-0"
                           >
                             <EyeOff className="w-3 h-3" />
                             Hide
@@ -610,7 +665,7 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
           </section>
           </MotionSection>
           {/* Recent On-Chain Mainnet Transactions */}
-          {portfolio?.recentTransactions && portfolio.recentTransactions.length > 0 && (
+          {Array.isArray(portfolio?.recentTransactions) && portfolio.recentTransactions.length > 0 && (
             <MotionSection delay={0.1}>
               <section className="rounded-xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800/90 overflow-hidden">
                 <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800/80 flex items-center justify-between">
@@ -638,7 +693,7 @@ export const SolanaWalletView: React.FC<SolanaWalletViewProps> = ({
                             {shortenAddress(tx.signature, 10, 8)}
                           </div>
                           <div className="text-[11px] text-slate-500 font-mono tabular-nums">
-                            Slot #{tx.slot.toLocaleString()}
+                            Slot #{Number(tx.slot ?? 0).toLocaleString()}
                             {tx.blockTime
                               ? ` · ${formatRelativeTime(new Date(tx.blockTime * 1000).toISOString())}`
                               : ''}

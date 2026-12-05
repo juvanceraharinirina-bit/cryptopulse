@@ -15,6 +15,7 @@ import {
   Compass,
   FileText,
   Flame,
+  Film,
   Globe,
   LayoutDashboard,
   LogIn,
@@ -37,6 +38,7 @@ import {
   ClickFeedbackOverlay,
   ThreeDotActionMenu,
 } from './components/MotionPrimitives';
+import { PresentationVideoModal } from './components/PresentationVideoModal';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { QuickAlertModal } from './components/QuickAlertModal';
 import { SolanaConnectModal } from './components/SolanaConnectModal';
@@ -61,6 +63,12 @@ import {
 } from './types/crypto';
 import { playAlertChime, showBrowserNotification } from './utils/alertFeedback';
 import { formatCurrency, formatRelativeTime, shortenAddress } from './utils/formatters';
+import {
+  buildGuestProfile,
+  evaluateGuestAlerts,
+  loadGuestWorkspace,
+  saveGuestWorkspace,
+} from './utils/guestWorkspace';
 import { sanitizeMediaUrl } from './utils/safeUrl';
 import { AnalyticsView } from './views/AnalyticsView';
 import { DashboardView } from './views/DashboardView';
@@ -161,6 +169,7 @@ export default function App() {
   const [trending, setTrending] = useState<TrendingCoin[]>([]);
   const [globalData, setGlobalData] = useState<GlobalMarketData | null>(null);
   const [marketLoading, setMarketLoading] = useState(true);
+  const [marketError, setMarketError] = useState('');
   const [category, setCategory] = useState('all');
   const [currency, setCurrency] = useState<CurrencyCode>('usd');
   const [selectedCoinId, setSelectedCoinId] = useState('solana');
@@ -168,24 +177,9 @@ export default function App() {
   const [priceFlashes, setPriceFlashes] = useState<Record<string, 'up' | 'down'>>({});
 
   // User Workspace State
-  const [profile, setProfile] = useState<UserProfile>({
-    id: 'guest',
-    email: '',
-    firstName: 'Guest',
-    lastName: '',
-    phone: '',
-    defaultCurrency: 'usd',
-    defaultLanguage: 'English',
-    xHandle: '',
-    githubUrl: '',
-    superteamUrl: '',
-    bio: '',
-    avatarUrl: '',
-    notificationsEnabled: true,
-    soundEnabled: false,
-    isAuthenticated: false,
-    createdAt: new Date().toISOString(),
-  });
+  const [profile, setProfile] = useState<UserProfile>(() =>
+    buildGuestProfile(loadGuestWorkspace().preferences)
+  );
   const [authKey, setAuthKey] = useState('guest');
   const [watchlist, setWatchlist] = useState<string[]>([]);
   const [alerts, setAlerts] = useState<PriceAlert[]>([]);
@@ -211,6 +205,9 @@ export default function App() {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [solanaModalOpen, setSolanaModalOpen] = useState(false);
+  const [presentationOpen, setPresentationOpen] = useState(() =>
+    typeof window !== 'undefined' && window.location.hash === '#video'
+  );
   const [alertModalCoin, setAlertModalCoin] = useState<MarketCoin | null>(null);
   const [pendingAction, setPendingAction] = useState<
     { tab: AppTab; coinId?: string } | 'solanaModal' | null
@@ -292,7 +289,10 @@ export default function App() {
   // Load market data (with silent background refresh every 45s)
   const loadMarkets = useCallback(
     async (silent: boolean = false) => {
-      if (!silent) setMarketLoading(true);
+      if (!silent) {
+        setMarketLoading(true);
+        setMarketError('');
+      }
       try {
         const [mRes, tRes, gRes] = await Promise.all([
           api.getMarkets({ vsCurrency: currency, perPage: 100, page: 1, category }),
@@ -302,6 +302,7 @@ export default function App() {
         setCoins(mRes.coins);
         setTrending(tRes.coins);
         setGlobalData(gRes);
+        setMarketError('');
         if (currency === 'usd') {
           setUsdPrices((prev) => {
             const next = { ...prev };
@@ -313,6 +314,11 @@ export default function App() {
         }
       } catch (err) {
         console.error('Market load failed:', err);
+        if (!silent) {
+          setMarketError(
+            err instanceof Error ? err.message : 'Unable to reach live market data feeds.'
+          );
+        }
       } finally {
         if (!silent) setMarketLoading(false);
       }
@@ -430,24 +436,18 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Load user workspace state only when authenticated; clear workspace data when disconnected
+  // Load user workspace state when authenticated, or hydrate local session workspace for guests
   const loadWorkspace = useCallback(async () => {
     if (authKey === 'guest') {
-      setProfile((prev) => ({
-        ...prev,
-        id: 'guest',
-        email: '',
-        firstName: 'Guest',
-        lastName: '',
-        avatarUrl: '',
-        isAuthenticated: false,
-      }));
-      setWatchlist([]);
-      setAlerts([]);
-      setNotifications([]);
-      setPortfolioAssets([]);
-      setPortfolioActivity([]);
-      setWallets([]);
+      const guest = loadGuestWorkspace();
+      setProfile(buildGuestProfile(guest.preferences));
+      setCurrency(guest.preferences.defaultCurrency || 'usd');
+      setWatchlist(guest.watchlist);
+      setAlerts(guest.alerts);
+      setNotifications(guest.notifications);
+      setPortfolioAssets(guest.portfolioAssets);
+      setPortfolioActivity(guest.portfolioActivity);
+      setWallets(guest.wallets);
       return;
     }
 
@@ -455,12 +455,13 @@ export default function App() {
       const meRes = await api.getMe();
       setProfile(meRes.user);
       if (!meRes.user.isAuthenticated) {
-        setWatchlist([]);
-        setAlerts([]);
-        setNotifications([]);
-        setPortfolioAssets([]);
-        setPortfolioActivity([]);
-        setWallets([]);
+        const guest = loadGuestWorkspace();
+        setWatchlist(guest.watchlist);
+        setAlerts(guest.alerts);
+        setNotifications(guest.notifications);
+        setPortfolioAssets(guest.portfolioAssets);
+        setPortfolioActivity(guest.portfolioActivity);
+        setWallets(guest.wallets);
         return;
       }
       setCurrency(meRes.user.defaultCurrency || 'usd');
@@ -471,35 +472,71 @@ export default function App() {
         api.getPortfolio(),
         api.getWallets(),
       ]);
-      setWatchlist(wlRes.watchlist);
-      setAlerts(alRes.alerts);
-      setNotifications(noRes.notifications);
-      setPortfolioAssets(pfRes.assets);
-      setPortfolioActivity(pfRes.activity);
-      setWallets(wRes.wallets);
+      setWatchlist(Array.isArray(wlRes.watchlist) ? wlRes.watchlist : []);
+      setAlerts(Array.isArray(alRes.alerts) ? alRes.alerts : []);
+      setNotifications(Array.isArray(noRes.notifications) ? noRes.notifications : []);
+      setPortfolioAssets(Array.isArray(pfRes.assets) ? pfRes.assets : []);
+      setPortfolioActivity(Array.isArray(pfRes.activity) ? pfRes.activity : []);
+      setWallets(Array.isArray(wRes.wallets) ? wRes.wallets : []);
     } catch (err) {
       console.error('Workspace load failed:', err);
+      showToast('Unable to sync cloud workspace right now.', 4500);
     }
-  }, [authKey]);
+  }, [authKey, showToast]);
 
   useEffect(() => {
     void loadWorkspace();
   }, [loadWorkspace]);
 
+  // Keep refs for live WebSocket alert evaluation in guest sessions
+  const guestAlertCtxRef = useRef({
+    isAuthenticated: false,
+    alerts: [] as PriceAlert[],
+    coins: [] as MarketCoin[],
+    usdPrices: {} as Record<string, number>,
+    currency: 'usd' as CurrencyCode,
+  });
+
+  useEffect(() => {
+    guestAlertCtxRef.current = {
+      isAuthenticated: profile.isAuthenticated,
+      alerts,
+      coins: [...coins, ...extraCoins],
+      usdPrices,
+      currency,
+    };
+  }, [profile.isAuthenticated, alerts, coins, extraCoins, usdPrices, currency]);
+
+  const handleTriggeredNotificationFeedback = useCallback(
+    (notification: TriggeredNotification) => {
+      setNotifications((prev) =>
+        [notification, ...prev.filter((n) => n.id !== notification.id)].slice(0, 40)
+      );
+      if (profile.notificationsEnabled) {
+        showToast(notification.message, 6000);
+        showBrowserNotification('CryptoPulse Price Alert', notification.message);
+      }
+      if (profile.soundEnabled) {
+        playAlertChime();
+      }
+    },
+    [profile.notificationsEnabled, profile.soundEnabled, showToast]
+  );
+
   // WebSocket Live Updates (all currencies: USD, EUR, BTC)
   const handleWsTicks = useCallback(
     (ticks: Record<string, LivePriceTick>) => {
-      setUsdPrices((prev) => {
-        const next = { ...prev };
-        let changed = false;
-        for (const tick of Object.values(ticks)) {
-          if (next[tick.coinId] !== tick.priceUsd) {
-            next[tick.coinId] = tick.priceUsd;
-            changed = true;
-          }
+      const mergedUsd = { ...guestAlertCtxRef.current.usdPrices };
+      let usdChanged = false;
+      for (const tick of Object.values(ticks)) {
+        if (mergedUsd[tick.coinId] !== tick.priceUsd) {
+          mergedUsd[tick.coinId] = tick.priceUsd;
+          usdChanged = true;
         }
-        return changed ? next : prev;
-      });
+      }
+      if (usdChanged) {
+        setUsdPrices(mergedUsd);
+      }
 
       const pickTickPrice = (tick: LivePriceTick): number | undefined => {
         if (currency === 'eur') return tick.priceEur;
@@ -534,24 +571,30 @@ export default function App() {
 
       setCoins((prev) => applyTicks(prev, true));
       setExtraCoins((prev) => (prev.length > 0 ? applyTicks(prev, false) : prev));
-    },
-    [currency]
-  );
 
-  const handleTriggeredNotificationFeedback = useCallback(
-    (notification: TriggeredNotification) => {
-      setNotifications((prev) =>
-        [notification, ...prev.filter((n) => n.id !== notification.id)].slice(0, 40)
-      );
-      if (profile.notificationsEnabled) {
-        showToast(notification.message, 6000);
-        showBrowserNotification('CryptoPulse Price Alert', notification.message);
-      }
-      if (profile.soundEnabled) {
-        playAlertChime();
+      const ctx = guestAlertCtxRef.current;
+      if (!ctx.isAuthenticated && ctx.alerts.some((a) => a.isActive)) {
+        const evaluated = evaluateGuestAlerts({
+          alerts: ctx.alerts,
+          coins: ctx.coins,
+          usdPrices: mergedUsd,
+          displayCurrency: ctx.currency,
+          manualCheck: false,
+        });
+        if (evaluated.newlyTriggered.length > 0) {
+          setAlerts(evaluated.alerts);
+          const guest = loadGuestWorkspace();
+          const mergedNotifs = [...evaluated.newlyTriggered, ...guest.notifications].slice(0, 40);
+          saveGuestWorkspace({
+            ...guest,
+            alerts: evaluated.alerts,
+            notifications: mergedNotifs,
+          });
+          evaluated.newlyTriggered.forEach((n) => handleTriggeredNotificationFeedback(n));
+        }
       }
     },
-    [profile.notificationsEnabled, profile.soundEnabled, showToast]
+    [currency, handleTriggeredNotificationFeedback]
   );
 
   const handleWsAlert = useCallback(
@@ -568,17 +611,30 @@ export default function App() {
     authKey,
   });
 
+  // Persist guest workspace helper
+  const syncGuest = useCallback((updater: (prev: ReturnType<typeof loadGuestWorkspace>) => ReturnType<typeof loadGuestWorkspace>) => {
+    const next = updater(loadGuestWorkspace());
+    saveGuestWorkspace(next);
+    return next;
+  }, []);
+
   // Action Handlers
   async function handleToggleWatchlist(coinId: string): Promise<void> {
     if (!profile.isAuthenticated) {
-      setPendingAction({ tab: activeTab });
-      setAuthModalOpen(true);
-      showToast('Sign in with Google to save favorites to your Watchlist.', 4000);
+      const exists = watchlist.includes(coinId);
+      const next = exists ? watchlist.filter((id) => id !== coinId) : [...watchlist, coinId];
+      setWatchlist(next);
+      syncGuest((g) => ({ ...g, watchlist: next }));
+      showToast(exists ? 'Removed from session watchlist.' : 'Added to session watchlist.', 2600);
       return;
     }
-    const exists = watchlist.includes(coinId);
-    const res = exists ? await api.removeWatchlist(coinId) : await api.addWatchlist(coinId);
-    setWatchlist(res.watchlist);
+    try {
+      const exists = watchlist.includes(coinId);
+      const res = exists ? await api.removeWatchlist(coinId) : await api.addWatchlist(coinId);
+      setWatchlist(res.watchlist);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to update watchlist.', 4000);
+    }
   }
 
   function handleSelectCoin(coinId: string): void {
@@ -589,12 +645,6 @@ export default function App() {
   }
 
   function handleRequestAlertModal(coin: MarketCoin): void {
-    if (!profile.isAuthenticated) {
-      setPendingAction({ tab: 'watchlist' });
-      setAuthModalOpen(true);
-      showToast('Sign in to configure real-time price alerts.', 4000);
-      return;
-    }
     setAlertModalCoin(coin);
   }
 
@@ -607,12 +657,47 @@ export default function App() {
     condition: AlertCondition;
     frequency: AlertFrequency;
   }): Promise<void> {
+    const alertCurrency = payload.currency ?? currency;
     if (!profile.isAuthenticated) {
-      setPendingAction({ tab: 'watchlist' });
-      setAuthModalOpen(true);
+      const newAlert: PriceAlert = {
+        id: `galert-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        coinId: payload.coinId,
+        symbol: payload.symbol.toUpperCase(),
+        name: payload.name,
+        targetPrice: payload.targetPrice,
+        currency: alertCurrency,
+        condition: payload.condition,
+        frequency: payload.frequency,
+        isActive: true,
+        triggeredCount: 0,
+        lastTriggeredAt: undefined,
+        createdAt: new Date().toISOString(),
+      };
+      const evaluated = evaluateGuestAlerts({
+        alerts: [newAlert, ...alerts],
+        coins: [...coins, ...extraCoins],
+        usdPrices,
+        displayCurrency: currency,
+        manualCheck: true,
+      });
+      setAlerts(evaluated.alerts);
+      const guest = syncGuest((g) => ({
+        ...g,
+        alerts: evaluated.alerts,
+        notifications: [...evaluated.newlyTriggered, ...g.notifications].slice(0, 40),
+      }));
+      if (evaluated.newlyTriggered.length > 0) {
+        setNotifications(guest.notifications);
+        handleTriggeredNotificationFeedback(evaluated.newlyTriggered[0]);
+      } else {
+        showToast(
+          `Price alert set for ${payload.symbol} at ${formatCurrency(payload.targetPrice, alertCurrency)}`,
+          4000
+        );
+      }
       return;
     }
-    const alertCurrency = payload.currency ?? currency;
+
     const res = await api.createAlert({
       ...payload,
       currency: alertCurrency,
@@ -629,14 +714,62 @@ export default function App() {
   }
 
   async function handleToggleAlert(id: string, isActive: boolean): Promise<void> {
-    const res = await api.toggleAlert(id, isActive);
-    setAlerts(res.alerts);
-    if (res.triggeredNotification) {
-      handleTriggeredNotificationFeedback(res.triggeredNotification);
+    if (!profile.isAuthenticated) {
+      const next = alerts.map((a) => (a.id === id ? { ...a, isActive } : a));
+      const evaluated = isActive
+        ? evaluateGuestAlerts({
+            alerts: next,
+            coins: [...coins, ...extraCoins],
+            usdPrices,
+            displayCurrency: currency,
+            manualCheck: true,
+          })
+        : { alerts: next, newlyTriggered: [] };
+      setAlerts(evaluated.alerts);
+      const guest = syncGuest((g) => ({
+        ...g,
+        alerts: evaluated.alerts,
+        notifications: [...evaluated.newlyTriggered, ...g.notifications].slice(0, 40),
+      }));
+      if (evaluated.newlyTriggered.length > 0) {
+        setNotifications(guest.notifications);
+        handleTriggeredNotificationFeedback(evaluated.newlyTriggered[0]);
+      }
+      return;
+    }
+    try {
+      const res = await api.toggleAlert(id, isActive);
+      setAlerts(res.alerts);
+      if (res.triggeredNotification) {
+        handleTriggeredNotificationFeedback(res.triggeredNotification);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to update alert.', 4000);
     }
   }
 
   async function handleUpdateAlertPrice(id: string, targetPrice: number): Promise<void> {
+    if (!profile.isAuthenticated) {
+      const next = alerts.map((a) => (a.id === id ? { ...a, targetPrice } : a));
+      const evaluated = evaluateGuestAlerts({
+        alerts: next,
+        coins: [...coins, ...extraCoins],
+        usdPrices,
+        displayCurrency: currency,
+        manualCheck: true,
+      });
+      setAlerts(evaluated.alerts);
+      const guest = syncGuest((g) => ({
+        ...g,
+        alerts: evaluated.alerts,
+        notifications: [...evaluated.newlyTriggered, ...g.notifications].slice(0, 40),
+      }));
+      if (evaluated.newlyTriggered.length > 0) {
+        setNotifications(guest.notifications);
+        handleTriggeredNotificationFeedback(evaluated.newlyTriggered[0]);
+      }
+      return;
+    }
     const res = await api.updateAlert(id, { targetPrice });
     setAlerts(res.alerts);
     if (res.triggeredNotification) {
@@ -645,41 +778,107 @@ export default function App() {
   }
 
   async function handleDeleteAlert(id: string): Promise<void> {
-    const res = await api.deleteAlert(id);
-    setAlerts(res.alerts);
+    if (!profile.isAuthenticated) {
+      const next = alerts.filter((a) => a.id !== id);
+      setAlerts(next);
+      syncGuest((g) => ({ ...g, alerts: next }));
+      return;
+    }
+    try {
+      const res = await api.deleteAlert(id);
+      setAlerts(res.alerts);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to delete alert.', 4000);
+    }
   }
 
   async function handleEvaluateAlertsNow(): Promise<void> {
-    const res = await api.evaluateAlertsNow();
-    setAlerts(res.alerts);
-    setNotifications(res.notifications);
-    if (res.newlyTriggered.length > 0) {
-      if (profile.notificationsEnabled) {
-        const latest = res.newlyTriggered[0];
-        showToast(latest.message, 6000);
-        showBrowserNotification('CryptoPulse Price Alert', latest.message);
+    if (!profile.isAuthenticated) {
+      const evaluated = evaluateGuestAlerts({
+        alerts,
+        coins: [...coins, ...extraCoins],
+        usdPrices,
+        displayCurrency: currency,
+        manualCheck: true,
+      });
+      setAlerts(evaluated.alerts);
+      const guest = syncGuest((g) => ({
+        ...g,
+        alerts: evaluated.alerts,
+        notifications: [...evaluated.newlyTriggered, ...g.notifications].slice(0, 40),
+      }));
+      setNotifications(guest.notifications);
+      if (evaluated.newlyTriggered.length > 0) {
+        evaluated.newlyTriggered.forEach((n) => handleTriggeredNotificationFeedback(n));
+      } else {
+        showToast('All active alerts checked against live prices.', 3000);
       }
-      if (profile.soundEnabled) {
-        playAlertChime();
+      return;
+    }
+
+    try {
+      const res = await api.evaluateAlertsNow();
+      setAlerts(res.alerts);
+      setNotifications(res.notifications);
+      if (res.newlyTriggered.length > 0) {
+        if (profile.notificationsEnabled) {
+          const latest = res.newlyTriggered[0];
+          showToast(latest.message, 6000);
+          showBrowserNotification('CryptoPulse Price Alert', latest.message);
+        }
+        if (profile.soundEnabled) {
+          playAlertChime();
+        }
+      } else {
+        showToast('All active alerts checked against live prices.', 3000);
       }
-    } else {
-      showToast('All active alerts checked against live prices.', 3000);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to check live alerts.', 4000);
     }
   }
 
   async function handleMarkNotificationsRead(): Promise<void> {
-    const res = await api.markNotificationsRead();
-    setNotifications(res.notifications);
+    if (!profile.isAuthenticated) {
+      const next = notifications.map((n) => ({ ...n, isRead: true }));
+      setNotifications(next);
+      syncGuest((g) => ({ ...g, notifications: next }));
+      return;
+    }
+    try {
+      const res = await api.markNotificationsRead();
+      setNotifications(res.notifications);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to mark notifications read.', 3500);
+    }
   }
 
   async function handleDeleteNotification(id: string): Promise<void> {
-    const res = await api.deleteNotification(id);
-    setNotifications(res.notifications);
+    if (!profile.isAuthenticated) {
+      const next = notifications.filter((n) => n.id !== id);
+      setNotifications(next);
+      syncGuest((g) => ({ ...g, notifications: next }));
+      return;
+    }
+    try {
+      const res = await api.deleteNotification(id);
+      setNotifications(res.notifications);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to delete notification.', 3500);
+    }
   }
 
   async function handleClearNotifications(): Promise<void> {
-    const res = await api.clearNotifications();
-    setNotifications(res.notifications);
+    if (!profile.isAuthenticated) {
+      setNotifications([]);
+      syncGuest((g) => ({ ...g, notifications: [] }));
+      return;
+    }
+    try {
+      const res = await api.clearNotifications();
+      setNotifications(res.notifications);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to clear notifications.', 3500);
+    }
   }
 
   async function handleAddPortfolioAsset(payload: {
@@ -689,6 +888,48 @@ export default function App() {
     quantity: number;
     averageBuyPrice: number;
   }): Promise<void> {
+    if (!profile.isAuthenticated) {
+      const existing = portfolioAssets.find((a) => a.coinId === payload.coinId);
+      const nextAssets = existing
+        ? portfolioAssets.map((a) => {
+            if (a.coinId !== payload.coinId) return a;
+            const totalQty = a.quantity + payload.quantity;
+            const weightedAvg =
+              totalQty > 0
+                ? (a.quantity * a.averageBuyPrice + payload.quantity * payload.averageBuyPrice) /
+                  totalQty
+                : payload.averageBuyPrice;
+            return { ...a, quantity: totalQty, averageBuyPrice: weightedAvg };
+          })
+        : [
+            {
+              id: `gpf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              coinId: payload.coinId,
+              symbol: payload.symbol.toUpperCase(),
+              name: payload.name,
+              quantity: payload.quantity,
+              averageBuyPrice: payload.averageBuyPrice,
+              addedAt: new Date().toISOString(),
+            },
+            ...portfolioAssets,
+          ];
+      const newActivityItem: PortfolioActivity = {
+        id: `gact-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        type: 'BUY',
+        coinId: payload.coinId,
+        symbol: payload.symbol.toUpperCase(),
+        amount: payload.quantity,
+        priceUsd: payload.averageBuyPrice,
+        timestamp: new Date().toISOString(),
+      };
+      const nextActivity: PortfolioActivity[] = [newActivityItem, ...portfolioActivity].slice(0, 40);
+      setPortfolioAssets(nextAssets);
+      setPortfolioActivity(nextActivity);
+      syncGuest((g) => ({ ...g, portfolioAssets: nextAssets, portfolioActivity: nextActivity }));
+      showToast(`Added ${payload.quantity} ${payload.symbol.toUpperCase()} to session portfolio.`, 3000);
+      return;
+    }
+
     const res = await api.addPortfolioAsset(payload);
     setPortfolioAssets(res.assets);
     setPortfolioActivity(res.activity);
@@ -699,15 +940,57 @@ export default function App() {
     quantity: number;
     sellPriceUsd: number;
   }): Promise<void> {
+    if (!profile.isAuthenticated) {
+      const existing = portfolioAssets.find((a) => a.coinId === payload.coinId);
+      if (!existing) throw new Error('Asset not found in portfolio.');
+      if (payload.quantity > existing.quantity + 1e-9) {
+        throw new Error(`Cannot sell more than ${existing.quantity} ${existing.symbol}.`);
+      }
+      const remaining = existing.quantity - payload.quantity;
+      const nextAssets =
+        remaining <= 1e-9
+          ? portfolioAssets.filter((a) => a.coinId !== payload.coinId)
+          : portfolioAssets.map((a) =>
+              a.coinId === payload.coinId ? { ...a, quantity: remaining } : a
+            );
+      const nextActivity: PortfolioActivity[] = [
+        {
+          id: `gact-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          type: 'SELL' as const,
+          coinId: payload.coinId,
+          symbol: existing.symbol,
+          amount: payload.quantity,
+          priceUsd: payload.sellPriceUsd,
+          timestamp: new Date().toISOString(),
+        },
+        ...portfolioActivity,
+      ].slice(0, 40);
+      setPortfolioAssets(nextAssets);
+      setPortfolioActivity(nextActivity);
+      syncGuest((g) => ({ ...g, portfolioAssets: nextAssets, portfolioActivity: nextActivity }));
+      showToast(`Recorded sell of ${payload.quantity} ${existing.symbol}.`, 3000);
+      return;
+    }
+
     const res = await api.sellPortfolioAsset(payload);
     setPortfolioAssets(res.assets);
     setPortfolioActivity(res.activity);
   }
 
   async function handleDeletePortfolioAsset(id: string): Promise<void> {
-    const res = await api.deletePortfolioAsset(id);
-    setPortfolioAssets(res.assets);
-    setPortfolioActivity(res.activity);
+    if (!profile.isAuthenticated) {
+      const nextAssets = portfolioAssets.filter((a) => a.id !== id);
+      setPortfolioAssets(nextAssets);
+      syncGuest((g) => ({ ...g, portfolioAssets: nextAssets }));
+      return;
+    }
+    try {
+      const res = await api.deletePortfolioAsset(id);
+      setPortfolioAssets(res.assets);
+      setPortfolioActivity(res.activity);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to remove asset.', 4000);
+    }
   }
 
   async function handleConnectWallet(payload: {
@@ -726,41 +1009,72 @@ export default function App() {
         network: 'mainnet-beta',
         connectedAt: new Date().toISOString(),
       };
-      setWallets((prev) => [
+      const nextWallets = [
         sessionWallet,
-        ...prev.filter((w) => w.address !== payload.address),
-      ]);
+        ...wallets.filter((w) => w.address !== payload.address),
+      ];
+      setWallets(nextWallets);
+      syncGuest((g) => ({ ...g, wallets: nextWallets }));
       setActiveTab('solana');
-      showToast('Wallet connected in live session. Sign in anytime to save permanently.', 4500);
+      showToast('Wallet connected in live session. Sign in anytime to sync permanently.', 4500);
       return;
     }
     const res = await api.connectWallet(payload);
-    setWallets(res.wallets);
+    setWallets(Array.isArray(res.wallets) ? res.wallets : []);
     setActiveTab('solana');
   }
 
   async function handleRenameWallet(id: string, label: string): Promise<void> {
     if (!profile.isAuthenticated) {
-      setWallets((prev) => prev.map((w) => (w.id === id ? { ...w, label } : w)));
+      const nextWallets = wallets.map((w) => (w.id === id ? { ...w, label } : w));
+      setWallets(nextWallets);
+      syncGuest((g) => ({ ...g, wallets: nextWallets }));
       return;
     }
     const res = await api.renameWallet(id, label);
-    setWallets(res.wallets);
+    setWallets(Array.isArray(res.wallets) ? res.wallets : []);
   }
 
   async function handleRemoveWallet(id: string): Promise<void> {
     if (!profile.isAuthenticated) {
-      setWallets((prev) => prev.filter((w) => w.id !== id));
+      const nextWallets = wallets.filter((w) => w.id !== id);
+      setWallets(nextWallets);
+      syncGuest((g) => ({ ...g, wallets: nextWallets }));
       return;
     }
     const res = await api.removeWallet(id);
-    setWallets(res.wallets);
+    setWallets(Array.isArray(res.wallets) ? res.wallets : []);
   }
 
   async function handleSaveProfile(updates: Partial<UserProfile>): Promise<void> {
     if (!profile.isAuthenticated) {
-      setAuthModalOpen(true);
-      showToast('Sign in with Google to save account preferences.', 4000);
+      const guest = syncGuest((g) => ({
+        ...g,
+        preferences: {
+          ...g.preferences,
+          ...(updates.firstName !== undefined ? { firstName: updates.firstName } : {}),
+          ...(updates.lastName !== undefined ? { lastName: updates.lastName } : {}),
+          ...(updates.phone !== undefined ? { phone: updates.phone } : {}),
+          ...(updates.defaultCurrency !== undefined
+            ? { defaultCurrency: updates.defaultCurrency }
+            : {}),
+          ...(updates.defaultLanguage !== undefined
+            ? { defaultLanguage: updates.defaultLanguage }
+            : {}),
+          ...(updates.xHandle !== undefined ? { xHandle: updates.xHandle } : {}),
+          ...(updates.githubUrl !== undefined ? { githubUrl: updates.githubUrl } : {}),
+          ...(updates.superteamUrl !== undefined ? { superteamUrl: updates.superteamUrl } : {}),
+          ...(updates.bio !== undefined ? { bio: updates.bio } : {}),
+          ...(updates.notificationsEnabled !== undefined
+            ? { notificationsEnabled: updates.notificationsEnabled }
+            : {}),
+          ...(updates.soundEnabled !== undefined ? { soundEnabled: updates.soundEnabled } : {}),
+        },
+      }));
+      setProfile(buildGuestProfile(guest.preferences));
+      if (updates.defaultCurrency) {
+        setCurrency(updates.defaultCurrency);
+      }
       return;
     }
     const res = await api.updateProfile(updates);
@@ -787,21 +1101,15 @@ export default function App() {
     setAlertModalCoin(null);
     setPendingAction(null);
     setToastMessage(null);
-    setWatchlist([]);
-    setAlerts([]);
-    setNotifications([]);
-    setPortfolioAssets([]);
-    setPortfolioActivity([]);
-    setWallets([]);
-    setProfile((prev) => ({
-      ...prev,
-      id: 'guest',
-      email: '',
-      firstName: 'Guest',
-      lastName: '',
-      avatarUrl: '',
-      isAuthenticated: false,
-    }));
+    const guest = loadGuestWorkspace();
+    setWatchlist(guest.watchlist);
+    setAlerts(guest.alerts);
+    setNotifications(guest.notifications);
+    setPortfolioAssets(guest.portfolioAssets);
+    setPortfolioActivity(guest.portfolioActivity);
+    setWallets(guest.wallets);
+    setProfile(buildGuestProfile(guest.preferences));
+    setCurrency(guest.preferences.defaultCurrency || 'usd');
     setAuthKey('guest');
     setActiveTab('dashboard');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -904,6 +1212,7 @@ export default function App() {
                 setShowcaseSection(next);
                 window.history.replaceState(null, '', next === 'admin' ? '#admin' : '#vitrine');
               }}
+              onOpenPresentation={() => setPresentationOpen(true)}
             />
           </motion.div>
         ) : (
@@ -932,7 +1241,7 @@ export default function App() {
                       setActiveTab('dashboard');
                     }
                   }}
-                  title={sidebarCollapsed ? 'Expand Solana Pulse Sidebar' : 'Solana Pulse Dashboard'}
+                  title={sidebarCollapsed ? 'Expand CryptoPulse Sidebar' : 'CryptoPulse Dashboard'}
                   className={`flex items-center gap-2.5 text-left group ${
                     sidebarCollapsed ? 'mx-auto' : ''
                   }`}
@@ -943,10 +1252,10 @@ export default function App() {
                   {!sidebarCollapsed && (
                     <div className="min-w-0">
                       <div className="text-sm font-display font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap leading-tight">
-                        SOLANA PULSE
+                        CRYPTOPULSE
                       </div>
                       <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                        Solana Token Analytics
+                        Solana & Market Terminal
                       </div>
                     </div>
                   )}
@@ -998,17 +1307,17 @@ export default function App() {
                               }}
                               className={`group relative w-full min-h-[40px] flex items-center ${
                                 sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-2.5'
-                              } py-1.5 text-[13px] font-medium transition-colors whitespace-nowrap ${
+                              } py-1.5 text-[13px] font-medium transition-colors whitespace-nowrap rounded-xl ${
                                 isActive
-                                  ? 'rounded-none text-slate-900 dark:text-white'
-                                  : 'rounded-xl text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-[#141A26] hover:text-slate-900 dark:hover:text-slate-100'
+                                  ? 'text-slate-900 dark:text-white'
+                                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-[#141A26] hover:text-slate-900 dark:hover:text-slate-100'
                               }`}
                             >
                               {isActive && (
                                 <motion.span
                                   layoutId="sidebarActivePill"
                                   transition={{ duration: 0.18, ease: EASE_SETTLE }}
-                                  className="absolute inset-0 rounded-none bg-slate-100 dark:bg-[#171E2E] border border-slate-200/90 dark:border-slate-700/70 shadow-xs"
+                                  className="absolute inset-0 rounded-xl bg-slate-100 dark:bg-[#171E2E] border border-slate-200/90 dark:border-slate-700/70 shadow-xs"
                                 />
                               )}
                               <span className="relative z-10 flex items-center gap-2.5 min-w-0">
@@ -1135,23 +1444,38 @@ export default function App() {
               </div>
 
               {/* Bottom Solana Dock */}
-              <div className="shrink-0 p-3 border-t border-slate-200 dark:border-slate-800/80 space-y-2.5 bg-white/80 dark:bg-[#0D1119]/95">
+              <div className="shrink-0 p-3 border-t border-slate-200 dark:border-slate-800/80 space-y-2 bg-white/80 dark:bg-[#0D1119]/95">
                 {sidebarCollapsed ? (
-                  <button
-                    type="button"
-                    onClick={() => setSolanaModalOpen(true)}
-                    title="Connect Solana Wallet"
-                    className="btn-primary w-full h-10 rounded-xl"
-                  >
-                    <Wallet className="w-4 h-4" />
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setSolanaModalOpen(true)}
+                      title="Connect Solana Wallet"
+                      aria-label="Connect Solana Wallet"
+                      className="btn-primary w-full h-10 rounded-xl"
+                    >
+                      <Wallet className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openShowcase('home')}
+                      title="Showcase"
+                      aria-label="Showcase"
+                      className="w-full h-9 inline-flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#141A26] transition-colors"
+                    >
+                      <Globe className="w-4 h-4" />
+                    </button>
+                  </>
                 ) : (
-                  <div className="rounded-xl bg-slate-50 dark:bg-[#131823] border border-slate-200 dark:border-slate-800 p-3">
+                  <div className="px-1 py-1">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-semibold text-slate-900 dark:text-white">
                         Solana Wallet
                       </span>
-                      <span className="font-mono text-[11px] text-emerald-500">Mainnet</span>
+                      <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-emerald-500">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                        Mainnet
+                      </span>
                     </div>
                     <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-1 truncate">
                       {wallets[0] ? shortenAddress(wallets[0].address, 6, 4) : 'No wallet connected'}
@@ -1160,7 +1484,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setSolanaModalOpen(true)}
-                        className="btn-primary flex-1 py-1.5 px-3 text-xs rounded-lg"
+                        className="btn-primary flex-1 py-1.5 px-3 text-xs rounded-lg whitespace-nowrap shrink-0"
                       >
                         {wallets[0] ? 'Add Wallet' : 'Connect'}
                       </button>
@@ -1170,24 +1494,31 @@ export default function App() {
                           onClick={() => {
                             setActiveTab('solana');
                           }}
-                          className="btn-secondary py-1.5 px-2.5 text-xs rounded-lg"
+                          className="btn-secondary py-1.5 px-2.5 text-xs rounded-lg whitespace-nowrap shrink-0"
                         >
                           View
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => setPresentationOpen(true)}
+                        aria-label="3-Min Video Guide"
+                        title="3-Min Video Guide"
+                        className="btn-secondary h-8 w-8 p-0 rounded-lg shrink-0"
+                      >
+                        <Film className="w-3.5 h-3.5 text-blue-500" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openShowcase('home')}
+                        aria-label="Showcase"
+                        title="Showcase"
+                        className="btn-secondary h-8 w-8 p-0 rounded-lg shrink-0"
+                      >
+                        <Globe className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
-                )}
-
-                {!sidebarCollapsed && (
-                  <button
-                    type="button"
-                    onClick={() => openShowcase('home')}
-                    className="w-full py-2 px-3 rounded-xl text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#141A26] flex items-center justify-between transition-colors"
-                  >
-                    <span>Site Vitrine</span>
-                    <Globe className="w-3.5 h-3.5" />
-                  </button>
                 )}
               </div>
             </aside>
@@ -1212,7 +1543,7 @@ export default function App() {
 
                   {/* Contextual Breadcrumb */}
                   <div className="hidden xl:flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0 pr-1">
-                    <span>Solana Pulse</span>
+                    <span>CryptoPulse</span>
                     <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">/</span>
                     <span className="font-semibold text-slate-900 dark:text-white">
                       {NAV_ITEMS.find((i) => i.id === activeTab)?.label}
@@ -1496,6 +1827,11 @@ export default function App() {
                         onClick: () => setActiveTab('watchlist'),
                       },
                       {
+                        label: '3-Min Video Guide',
+                        icon: <Film className="w-3.5 h-3.5 text-blue-500" />,
+                        onClick: () => setPresentationOpen(true),
+                      },
+                      {
                         label: 'Site Vitrine',
                         icon: <Globe className="w-3.5 h-3.5 text-slate-500" />,
                         onClick: () => openShowcase('home'),
@@ -1724,6 +2060,21 @@ export default function App() {
 
               {/* Active View Viewport with Smooth Motion Transitions */}
               <main className="flex-1 p-4 pb-20 sm:p-6 md:pb-6 max-w-[1440px] w-full mx-auto">
+                {marketError && (
+                  <div className="mb-5 rounded-xl bg-rose-500/10 border border-rose-500/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <span className="text-rose-600 dark:text-rose-400 font-medium">
+                      Live market feed interrupted: {marketError}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void loadMarkets(false)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-500/40 text-rose-600 dark:text-rose-300 hover:bg-rose-500/10 font-medium whitespace-nowrap shrink-0"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Retry Feed
+                    </button>
+                  </div>
+                )}
                 <AnimatePresence mode="wait">
                   <motion.div
                     key={activeTab}
@@ -1796,7 +2147,10 @@ export default function App() {
                         priceFlashes={priceFlashes}
                         onSelectCoin={handleSelectCoin}
                         onToggleWatchlist={handleToggleWatchlist}
-                        onOpenSolanaAnalytics={() => setActiveTab('analytics')}
+                        onOpenSolanaAnalytics={(queryOrMint) => {
+                          if (queryOrMint) setInspectedTokenQuery(queryOrMint);
+                          setActiveTab('analytics');
+                        }}
                       />
                     )}
 
@@ -1819,53 +2173,35 @@ export default function App() {
                     )}
 
                     {activeTab === 'portfolio' && (
-                      profile.isAuthenticated ? (
-                        <PortfolioView
-                          coins={allKnownCoins}
-                          usdPrices={usdPrices}
-                          assets={portfolioAssets}
-                          activity={portfolioActivity}
-                          currency={currency}
-                          priceFlashes={priceFlashes}
-                          onAddAsset={handleAddPortfolioAsset}
-                          onSellAsset={handleSellPortfolioAsset}
-                          onDeleteAsset={handleDeletePortfolioAsset}
-                          onSelectCoin={handleSelectCoin}
-                        />
-                      ) : (
-                        <div className="rounded-xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800 p-10 text-center space-y-3">
-                          <Briefcase className="w-9 h-9 text-blue-500 mx-auto" />
-                          <h2 className="text-base font-display font-semibold text-slate-900 dark:text-white">
-                            Personal Portfolio Ledger
-                          </h2>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                            Sign in with Google to record buys, sells, and cost basis in your account.
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() => setAuthModalOpen(true)}
-                            className="btn-primary px-4 py-2 text-xs rounded-xl"
-                          >
-                            <LogIn className="w-3.5 h-3.5" />
-                            <span>Sign In</span>
-                          </button>
-                        </div>
-                      )
+                      <PortfolioView
+                        coins={allKnownCoins}
+                        usdPrices={usdPrices}
+                        assets={portfolioAssets}
+                        activity={portfolioActivity}
+                        currency={currency}
+                        isAuthenticated={profile.isAuthenticated}
+                        priceFlashes={priceFlashes}
+                        onAddAsset={handleAddPortfolioAsset}
+                        onSellAsset={handleSellPortfolioAsset}
+                        onDeleteAsset={handleDeletePortfolioAsset}
+                        onSelectCoin={handleSelectCoin}
+                        onOpenAuthModal={() => setAuthModalOpen(true)}
+                      />
                     )}
 
                     {activeTab === 'watchlist' && (
                       <div className="space-y-4">
                         {!profile.isAuthenticated && (
-                          <div className="rounded-xl bg-blue-500/10 border border-blue-500/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                          <div className="rounded-xl bg-blue-500/8 border border-blue-500/25 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
                             <span className="text-slate-700 dark:text-slate-200">
-                              Sign in with Google to save Watchlist tokens and armed Price Alerts to your account.
+                              Session Watchlist &amp; Live Alert Engine active — changes save locally in this browser. Sign in with Google to sync across devices.
                             </span>
                             <button
                               type="button"
                               onClick={() => setAuthModalOpen(true)}
-                              className="btn-primary px-3 py-1.5 text-xs rounded-lg"
+                              className="btn-primary px-3 py-1.5 text-xs rounded-lg whitespace-nowrap shrink-0"
                             >
-                              Sign In
+                              Sign In to Sync
                             </button>
                           </div>
                         )}
@@ -1880,9 +2216,7 @@ export default function App() {
                           lastTickAt={lastTickAt}
                           soundEnabled={profile.soundEnabled}
                           onToggleSound={(enabled) => {
-                            if (profile.isAuthenticated) {
-                              void handleSaveProfile({ soundEnabled: enabled });
-                            }
+                            void handleSaveProfile({ soundEnabled: enabled });
                           }}
                           onToggleWatchlist={handleToggleWatchlist}
                           onSelectCoin={handleSelectCoin}
@@ -1890,9 +2224,7 @@ export default function App() {
                           onToggleAlert={handleToggleAlert}
                           onUpdateAlertPrice={handleUpdateAlertPrice}
                           onDeleteAlert={handleDeleteAlert}
-                          onEvaluateAlertsNow={
-                            profile.isAuthenticated ? handleEvaluateAlertsNow : undefined
-                          }
+                          onEvaluateAlertsNow={handleEvaluateAlertsNow}
                           onMarkNotificationsRead={handleMarkNotificationsRead}
                           onDeleteNotification={handleDeleteNotification}
                           onClearNotifications={handleClearNotifications}
@@ -2016,6 +2348,19 @@ export default function App() {
         currency={currency}
         onClose={() => setAlertModalCoin(null)}
         onCreateAlert={handleCreateAlert}
+      />
+
+      <PresentationVideoModal
+        isOpen={presentationOpen}
+        onClose={() => setPresentationOpen(false)}
+        onOpenTab={(tab) => enterTerminal(tab)}
+        coins={allKnownCoins}
+        globalData={globalData}
+        currency={currency}
+        solanaSlot={solanaSlot}
+        defaultLang={
+          profile.defaultLanguage?.toLowerCase().startsWith('fr') ? 'fr' : 'en'
+        }
       />
     </MotionConfig>
     </ErrorBoundary>

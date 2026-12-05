@@ -300,7 +300,7 @@ export const AdminView: React.FC = () => {
               await loadAdminState();
               setBusyAction(null);
             }}
-            className="btn-secondary px-3.5 py-2 text-xs rounded-xl"
+            className="btn-secondary px-3.5 py-2 text-xs rounded-xl whitespace-nowrap shrink-0"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${busyAction === 'refresh' ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -308,7 +308,7 @@ export const AdminView: React.FC = () => {
           <button
             type="button"
             onClick={handleLockConsole}
-            className="btn-secondary px-3.5 py-2 text-xs rounded-xl"
+            className="btn-secondary px-3.5 py-2 text-xs rounded-xl whitespace-nowrap shrink-0"
           >
             <Lock className="w-3.5 h-3.5" />
             <span>Lock Console</span>
@@ -363,8 +363,8 @@ export const AdminView: React.FC = () => {
 
       {/* External Services Status Monitor */}
       {overview.services && overview.services.length > 0 && (
-        <div className="rounded-xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800 p-5">
-          <div className="flex items-center justify-between mb-4">
+        <div className="rounded-xl bg-white dark:bg-[#12161F] border border-slate-200 dark:border-slate-800 overflow-hidden">
+          <div className="px-5 py-4 flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800/80">
             <div className="flex items-center gap-2">
               <Server className="w-4 h-4 text-blue-500" />
               <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-white">
@@ -374,12 +374,9 @@ export const AdminView: React.FC = () => {
             <span className="text-xs font-mono text-slate-500">Live diagnostics</span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80 dark:divide-slate-800/80">
             {overview.services.map((svc) => (
-              <div
-                key={svc.name}
-                className="rounded-lg bg-slate-50 dark:bg-[#0B0E14] border border-slate-200/80 dark:border-slate-800/80 p-3.5"
-              >
+              <div key={svc.name} className="p-4">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
                     {svc.name}
@@ -437,7 +434,7 @@ export const AdminView: React.FC = () => {
             type="button"
             disabled={busyAction === 'cache'}
             onClick={handleClearCache}
-            className="btn-secondary px-3.5 py-2 text-xs rounded-xl shrink-0"
+            className="btn-secondary px-3.5 py-2 text-xs rounded-xl whitespace-nowrap shrink-0"
           >
             {busyAction === 'cache' ? 'Clearing...' : 'Clear Cache'}
           </button>
@@ -464,7 +461,7 @@ export const AdminView: React.FC = () => {
             type="button"
             disabled={busyAction === 'ws'}
             onClick={handleWsRefresh}
-            className="btn-primary px-3.5 py-2 text-xs rounded-xl shrink-0"
+            className="btn-primary px-3.5 py-2 text-xs rounded-xl whitespace-nowrap shrink-0"
           >
             {busyAction === 'ws' ? 'Broadcasting...' : 'Broadcast Tick'}
           </button>
